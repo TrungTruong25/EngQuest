@@ -38,6 +38,17 @@ ipcMain.handle("update:check", async () => {
 });
 ipcMain.handle("update:download", async () => { try { await autoUpdater.downloadUpdate(); } catch (e) { send("error", { message: friendly(e) }); } });
 ipcMain.handle("update:install", () => { setImmediate(() => autoUpdater.quitAndInstall(false, true)); });
+// Kiểm tra ngữ pháp/chính tả trực tuyến bằng API công khai của LanguageTool (miễn phí, không cần tài khoản)
+ipcMain.handle("grammar:check", async (_e, text) => {
+  try {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 7000);
+    const r = await fetch("https://api.languagetool.org/v2/check", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" }, body: new URLSearchParams({ text: String(text).slice(0, 5000), language: "en-US" }), signal: ctl.signal });
+    clearTimeout(tm);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return (j.matches || []).slice(0, 40).map(m => ({ offset: m.offset, length: m.length, msg: m.message, rep: m.replacements && m.replacements[0] ? m.replacements[0].value : "", type: m.rule && m.rule.issueType, cat: m.rule && m.rule.category && m.rule.category.id }));
+  } catch (e) { return null; }
+});
 ipcMain.handle("open:releases", () => shell.openExternal("https://github.com/TrungTruong25/EngQuest/releases"));
 
 function createWindow() {

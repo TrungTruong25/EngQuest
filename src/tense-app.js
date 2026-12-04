@@ -147,18 +147,60 @@ Object.assign(E.RENDER, {
     const w = ex.w, l = ex.lesson;
     body.innerHTML = `<div class="ex-tag">Viết — dùng thì vừa học để nói về bạn</div><div class="ex-title">${esc(w.q)}</div>
       <textarea class="type-input" id="wIn" placeholder="Viết bằng tiếng Anh…" spellcheck="false"></textarea>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="btn primary" id="wCheck" disabled>Kiểm tra bài viết</button><span class="muted" id="wHint" style="font-size:13px">Viết ít nhất 1 câu (từ 4 từ).</span></div>
       <div id="wFb"></div>`;
-    const inp = $("#wIn", body), fbx = $("#wFb", body); setTimeout(() => inp.focus(), 60);
-    let shown = false;
-    const reveal = () => {
-      shown = true;
-      fbx.innerHTML = `<div class="model"><b>Câu mẫu tham khảo</b><div><button class="mini-speak" data-say="${esc(w.model)}">🔊</button>${esc(w.model)}</div></div>
-        <div class="checklist"><b>Tự soát bài của bạn</b>${(l ? [`Đã dùng đúng cấu trúc ${esc(l.form[0][1])}?`, "Động từ đã đổi đúng dạng (-s, -ed, V3, V-ing…)?", "Có đủ chủ ngữ + trợ động từ (am/is/are, have/has, did, will)?"] : ["Thì đã phù hợp với thời gian trong câu?", "Động từ đã đổi đúng dạng?"]).map((c, i) => `<label><input type="checkbox"> ${c}</label>`).join("")}</div>
-        <p class="muted" style="font-size:13px">Sửa lại câu của bạn ngay trong ô nếu thấy lỗi, rồi bấm Tiếp tục. Bài viết được lưu vào Sổ viết.</p>`;
-      E.wireSpeak(fbx); api.setReady(true);
+    const inp = $("#wIn", body), fbx = $("#wFb", body), btn = $("#wCheck", body); setTimeout(() => inp.focus(), 60);
+    let last = null, checked = false;
+    inp.oninput = () => { btn.disabled = inp.value.trim().split(/\s+/).length < 4; if (checked && inp.value !== last?.text) $("#wHint", body).textContent = "Bạn đã sửa — bấm Kiểm tra lại."; };
+    const KIND = { grammar: ["Ngữ pháp", "g"], style: ["Viết hoa/dấu câu", "s"], spelling: ["Chính tả", "sp"], suggest: ["Gợi ý", "sg"], other: ["Khác", "o"] };
+    const render = r => {
+      const text = r.text, iss = r.issues;
+      let html = "", pos = 0;
+      iss.forEach((x, k) => { html += esc(text.slice(pos, x.s)); html += `<mark class="iss ${KIND[x.kind][1]}" data-k="${k}" title="${esc(x.msg)}">${esc(text.slice(x.s, x.e)) || "&nbsp;"}</mark>`; pos = Math.max(pos, x.e); });
+      html += esc(text.slice(pos));
+      const nG = iss.filter(x => x.kind === "grammar" || x.kind === "spelling").length;
+      fbx.innerHTML = `<div class="wc-sum ${iss.length ? (nG ? "bad" : "warn") : "ok"}">${iss.length ? `Phát hiện <b>${iss.length}</b> chỗ cần sửa${nG ? ` (${nG} lỗi ngữ pháp/chính tả)` : ""}.` : "✓ Không phát hiện lỗi nào."} ${r.online === true ? `<span class="muted">· đã kiểm tra thêm bằng LanguageTool</span>` : r.online === false ? `<span class="muted">· chỉ kiểm tra ngoại tuyến (không kết nối được LanguageTool)</span>` : ""}</div>
+        ${r.target ? `<div class="wc-target ${r.target.ok ? "ok" : "warn"}">${esc(r.target.msg)}</div>` : ""}
+        ${iss.length ? `<div class="wc-text">${html}</div><ol class="wc-list">${iss.map((x, k) => `<li><span class="wc-k ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span> <b>${esc(text.slice(x.s, x.e)) || "(thiếu)"}</b> → <b class="right">${esc(x.rep) || "(bỏ)"}</b><div class="muted">${esc(x.msg)}</div></li>`).join("")}</ol>
+        <div class="wc-fixed"><b>Bản đã sửa:</b> ${esc(r.corrected)} <button class="mini-speak" data-say="${esc(r.corrected)}">🔊</button></div>
+        <button class="btn ghost" id="wApply">Áp dụng bản đã sửa vào bài</button>` : ""}
+        <div class="model"><b>Câu mẫu tham khảo</b><div><button class="mini-speak" data-say="${esc(w.model)}">🔊</button>${esc(w.model)}</div></div>
+        <p class="muted" style="font-size:12.5px">Bộ chấm tự động bắt được các lỗi thường gặp nhưng không hoàn hảo — câu không bị đánh dấu chưa chắc đã tự nhiên 100%. Bài viết được lưu vào Sổ viết.</p>`;
+      E.wireSpeak(fbx);
+      const ap = $("#wApply", fbx); if (ap) ap.onclick = () => { inp.value = r.corrected; inp.oninput(); runCheck(); };
     };
-    inp.oninput = () => { if (!shown && inp.value.trim().split(/\s+/).length >= 4) { fbx.innerHTML = `<button class="btn ghost" id="wShow">Xem câu mẫu & tự soát</button>`; $("#wShow", fbx).onclick = reveal; } };
-    return () => { const text = inp.value.trim(); if (text) { S.journal.unshift({ d: E.dayKey(), kind: "write", tense: l && l.id, q: w.q, text }); E.markStrand("mfo"); E.skillHit("write", true); E.save(); } return { ok: true }; };
+    const runCheck = async () => {
+      const text = inp.value.trim(); if (!text) return;
+      btn.disabled = true; btn.textContent = "Đang kiểm tra…";
+      const local = window.EQCheck.checkEnglish(text, l && l.id);
+      let issues = local.issues.map(x => ({ ...x })), online = null;
+      if (window.desktop && window.desktop.grammar && S.settings.onlineCheck !== false) {
+        const lt = await window.desktop.grammar(text);
+        online = !!lt;
+        (lt || []).forEach(m => { const s0 = m.offset, e0 = m.offset + m.length;
+          if (issues.some(x => s0 < Math.max(x.e, x.s + 1) && e0 > x.s)) return;
+          const kind = m.type === "misspelling" ? "spelling" : m.cat === "TYPOGRAPHY" || m.cat === "CASING" || m.cat === "PUNCTUATION" ? "style" : m.cat === "GRAMMAR" ? "grammar" : "other";
+          issues.push({ s: s0, e: e0, rep: m.rep || "", msg: m.msg, kind }); });
+        issues.sort((a, b) => a.s - b.s);
+      }
+      let corrected = text; [...issues].sort((a, b) => b.s - a.s).forEach(x => { corrected = corrected.slice(0, x.s) + x.rep + corrected.slice(x.e); });
+      corrected = corrected.replace(/\s{2,}/g, " ").replace(/\s+([.,!?])/g, "$1");
+      last = { text, issues, corrected, target: l ? window.EQCheck.detectTense(corrected, l.id) : null, online };
+      render(last); checked = true;
+      btn.disabled = false; btn.textContent = "Kiểm tra lại"; $("#wHint", body).textContent = issues.length ? "Sửa trong ô rồi kiểm tra lại, hoặc bấm Tiếp tục." : "Tốt lắm! Bấm Tiếp tục.";
+      api.setReady(true);
+    };
+    btn.onclick = runCheck;
+    body._enter = () => false;
+    return () => {
+      const text = inp.value.trim();
+      if (text) {
+        const nErr = last && last.text === text ? last.issues.filter(x => x.kind === "grammar" || x.kind === "spelling").length : null;
+        S.journal.unshift({ d: E.dayKey(), kind: "write", tense: l && l.id, q: w.q, text, errs: nErr });
+        E.markStrand("mfo"); E.skillHit("write", nErr === 0); E.save();
+      }
+      return { ok: true };
+    };
   },
   ttalk(ex, body, api) {
     // Biến thể tự học của hoạt động 4/3/2 (Nation): nói cùng nội dung 3 lần, thời gian giảm dần

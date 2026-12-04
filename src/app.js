@@ -728,6 +728,7 @@ function renderProfile(v) {
       <div class="setting"><span>Mục tiêu mỗi ngày</span><select id="sGoal">${[[10, "10 phút · duy trì"], [15, "15 phút · khuyên dùng"], [25, "25 phút · nghiêm túc"], [40, "40 phút · tăng tốc"]].map(([n, l]) => `<option value="${n}" ${S.goalMin === n ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="setting"><span>Giọng đọc</span><select id="sVoice"><option value="">Mặc định (en-US)</option>${voices.map(x => `<option ${S.settings.voice === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
       <div class="setting"><span>Tốc độ đọc: <b id="rateV">${S.settings.rate}</b></span><input type="range" id="sRate" min="0.5" max="1.3" step="0.05" value="${S.settings.rate}"><button class="mini-speak" id="sTest">🔊 Thử</button></div>
+      <div class="setting"><span>Kiểm tra bài viết trực tuyến (LanguageTool)<div class="muted" style="font-size:12px">Bắt thêm lỗi chính tả & ngữ pháp chung. Khi bật, bài viết được gửi tới máy chủ LanguageTool để kiểm tra.</div></span><input type="checkbox" id="sOnline" ${S.settings.onlineCheck !== false ? "checked" : ""}></div>
       <div class="setting"><span>Âm thanh hiệu ứng</span><input type="checkbox" id="sSound" ${S.settings.sound ? "checked" : ""}></div>
       <div class="setting"><span>Xóa toàn bộ tiến độ</span><button class="btn red" id="sReset" style="padding:8px 14px;font-size:13px">Đặt lại</button></div>
       <p class="muted" style="font-size:13px">Mẹo: thêm giọng tiếng Anh trong Windows → Settings → Time & Language → Speech → Add voices.</p></div>
@@ -737,6 +738,7 @@ function renderProfile(v) {
   $("#sRate").oninput = e => { S.settings.rate = +e.target.value; $("#rateV").textContent = S.settings.rate; save(); };
   $("#sTest").onclick = () => speak("Hello! Let's learn English together.");
   $("#sSound").onchange = e => { S.settings.sound = e.target.checked; save(); };
+  $("#sOnline").onchange = e => { S.settings.onlineCheck = e.target.checked; save(); };
   refreshUpd();
   $("#sReset").onclick = () => { if (confirm("Xóa toàn bộ tiến độ học? Không thể hoàn tác.")) { localStorage.removeItem("engquest"); location.reload(); } };
 }

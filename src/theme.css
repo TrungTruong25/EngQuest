@@ -182,3 +182,15 @@ h2.sec{font-size:19px;margin:28px 0 8px}
 .game-card{border:1px solid var(--line);border-bottom-width:1px;border-radius:12px}
 .game-top{background:#fff;border-bottom:1px solid var(--line)}
 @media (max-width:1000px){.tmap{grid-template-columns:70px repeat(4,1fr)}.use{grid-template-columns:1fr}.pair{grid-template-columns:1fr}}
+
+/* Tự chấm bài viết */
+.wc-sum{margin-top:16px;padding:10px 14px;border-radius:10px;font-size:15px}
+.wc-sum.ok{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}.wc-sum.bad{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}.wc-sum.warn{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
+.wc-target{margin-top:8px;font-size:14px;padding:8px 12px;border-radius:8px}.wc-target.ok{background:#eef2ff;color:var(--blue)}.wc-target.warn{background:#fffbeb;color:#92400e}
+.wc-text{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px;font-size:17px;line-height:1.9}
+mark.iss{background:none;border-bottom:3px solid;padding:0 1px;cursor:help}
+mark.iss.g{border-color:#ef4444;background:#fee2e2}mark.iss.sp{border-color:#f97316;background:#ffedd5}mark.iss.s{border-color:#3b82f6;background:#dbeafe}mark.iss.sg,mark.iss.o{border-color:#a855f7;background:#f3e8ff}
+.wc-list{margin:10px 0;padding-left:22px;line-height:1.5}.wc-list li{margin:8px 0}
+.wc-k{font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;margin-right:4px}
+.wc-k.g{background:#fee2e2;color:#991b1b}.wc-k.sp{background:#ffedd5;color:#9a3412}.wc-k.s{background:#dbeafe;color:#1e40af}.wc-k.sg,.wc-k.o{background:#f3e8ff;color:#6b21a8}
+.wc-fixed{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:10px 12px;margin:10px 0}
