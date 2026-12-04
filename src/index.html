@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>EngQuest — Học tiếng Anh</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="logo"><span class="logo-icon">🦊</span><span>EngQuest</span></div>
+    <nav>
+      <button class="nav-btn active" data-view="learn"><span>🏠</span>Học</button>
+      <button class="nav-btn" data-view="review"><span>🔁</span>Ôn tập</button>
+      <button class="nav-btn" data-view="games"><span>🎮</span>Trò chơi</button>
+      <button class="nav-btn" data-view="words"><span>📒</span>Sổ từ</button>
+      <button class="nav-btn" data-view="roadmap"><span>🗺️</span>Lộ trình</button>
+      <button class="nav-btn" data-view="profile"><span>👤</span>Hồ sơ</button>
+    </nav>
+    <div class="sidebar-foot">Cáo Ken đồng hành cùng bạn 🦊</div>
+  </aside>
+  <main id="main">
+    <header id="topbar"></header>
+    <div id="content">
+      <section id="view"></section>
+      <aside id="rightbar"></aside>
+    </div>
+  </main>
+</div>
+
+<div id="lesson" class="hidden">
+  <div class="lesson-top">
+    <button id="lessonClose" class="icon-btn" title="Thoát (Esc)">✕</button>
+    <div class="progress"><div id="lessonProgress"></div></div>
+    <div id="lessonHearts" class="hearts-pill"></div>
+  </div>
+  <div id="lessonBody"></div>
+  <div id="lessonFoot">
+    <div id="feedback"></div>
+    <div class="foot-inner">
+      <button id="skipBtn" class="btn ghost">Bỏ qua</button>
+      <button id="checkBtn" class="btn primary" disabled>Kiểm tra</button>
+    </div>
+  </div>
+</div>
+
+<div id="game" class="hidden"></div>
+<div id="modal" class="hidden"><div class="modal-card" id="modalCard"></div></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

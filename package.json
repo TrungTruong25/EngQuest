@@ -1,0 +1,75 @@
+{
+  "name": "engquest",
+  "productName": "EngQuest",
+  "version": "1.0.0",
+  "description": "Học tiếng Anh qua trò chơi — lộ trình A1 → A2",
+  "main": "main.js",
+  "author": "Trung",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "electron-packager": "^17.1.2",
+    "resedit": "^2.0.3"
+  },
+  "build": {
+    "appId": "vn.trung.engquest",
+    "productName": "EngQuest",
+    "copyright": "Trung",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": true,
+      "artifactName": "EngQuest-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "EngQuest",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "uninstallDisplayName": "EngQuest - Học tiếng Anh",
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": [
+        "vi_VN"
+      ],
+      "language": "1066"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "TrungTruong25",
+        "repo": "EngQuest",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
