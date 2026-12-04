@@ -33,7 +33,7 @@ function lev(a, b) {
 function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2700); }
 
 /* ---------- state ---------- */
-const DEFAULT = { ver: 2, xp: 0, xpByDay: {}, streak: 0, bestStreak: 0, lastDay: null, dailyGoal: 20, skills: {}, placement: null, done: {}, skipStage: 0, srs: {}, daily: {}, games: {}, settings: { rate: 0.9, voice: "", sound: true } };
+const DEFAULT = { ver: 2, xp: 0, xpByDay: {}, streak: 0, bestStreak: 0, lastDay: null, dailyGoal: 20, goalMin: 15, secByDay: {}, skills: {}, placement: null, tense: { ls: {}, items: {} }, journal: [], done: {}, skipStage: 0, srs: {}, daily: {}, games: {}, settings: { rate: 0.9, voice: "", sound: true } };
 let S;
 let RAW = {};
 try { RAW = JSON.parse(localStorage.getItem("engquest") || "{}") || {}; } catch { }
@@ -51,6 +51,9 @@ function checkStreakBroken() {
   const y = dayKey(Date.now() - DAY);
   if (S.lastDay !== dayKey() && S.lastDay !== y) { S.streak = 0; save(); }
 }
+function addTime(secs) { const k = dayKey(); S.secByDay[k] = (S.secByDay[k] || 0) + secs; S.studySecs = (S.studySecs || 0) + secs; }
+const minutesToday = () => Math.round((S.secByDay[dayKey()] || 0) / 60);
+function markStrand(k) { const d = today(); d.strands = d.strands || {}; d.strands[k] = true; save(); }
 function addXP(n) {
   const k = dayKey();
   if (S.lastDay !== k) { S.streak = S.lastDay === dayKey(Date.now() - DAY) ? S.streak + 1 : 1; S.lastDay = k; S.bestStreak = Math.max(S.bestStreak, S.streak); }
@@ -238,7 +241,7 @@ function startSession(opts) {
   renderExercise();
 }
 function renderPill() {
-  $("#lessonHearts").innerHTML = P.mode === "test" || P.mode === "placement" ? `🎯 ${P.right}/${P.answered}` : P.combo >= 2 ? `<span style="color:var(--orange)">🔥 ${P.combo}</span>` : P.mode === "review" ? "🔁" : "";
+  $("#lessonHearts").innerHTML = P.answered ? `<span class="muted" style="font-size:14px">${P.right}/${P.answered} đúng</span>` : "";
 }
 function renderExercise() {
   const ex = P.queue[0];
@@ -247,7 +250,8 @@ function renderExercise() {
   const foot = $("#lessonFoot"); foot.className = ""; $("#feedback").innerHTML = "";
   const cb = $("#checkBtn"); cb.textContent = "Kiểm tra"; cb.disabled = true;
   const sk = $("#skipBtn");
-  sk.style.visibility = ex.kind === "match" || ex.kind === "story" ? "hidden" : "visible";
+  sk.style.visibility = ex.kind === "match" || ex.kind === "story" || (ex.neutral && !ex.skippable) ? "hidden" : "visible";
+  if (ex.neutral) { cb.textContent = ex.btn || "Tiếp tục"; }
   sk.textContent = ex.kind === "speak" ? "Không nói lúc này" : "Bỏ qua";
   P.state = "answer";
   const body = $("#lessonBody"); body.innerHTML = ""; body.scrollTop = 0; body._key = body._enter = null; P.stopRec = null;
@@ -259,6 +263,7 @@ function doCheck(skipped = false) {
   const ex = P.queue[0];
   const foot = $("#lessonFoot"), fb = $("#feedback"), cb = $("#checkBtn");
   if (P.stopRec) P.stopRec();
+  if (ex.neutral) { if (!skipped) P.check(); P.state = "feedback"; return nextExercise(); }
   if (skipped && ex.kind === "speak") { // không bắt buộc nói (VD đang ở nơi công cộng)
     P.state = "feedback"; foot.className = "good";
     fb.innerHTML = `<div class="fb-title">👌 Lần sau nhớ nói to nhé!</div><div class="fb-text">${esc(ex.text)}</div>`;
@@ -267,20 +272,23 @@ function doCheck(skipped = false) {
   const res = skipped ? { ok: false } : P.check();
   P.state = "feedback"; P.answered++;
   if (ex.kind === "match" || ex.kind === "story") res.ok = true;
+  if (!P.firstTry) P.firstTry = {};
+  if (ex.key && !(ex.key in P.firstTry)) P.firstTry[ex.key] = !!res.ok;
+  if (ex.onResult) ex.onResult(res.ok);
   else if (ex.item && ex.item.id) srsUpdate(ex.item, res.ok);
   skillHit(ex.skill, res.ok && !res.partial);
   if (P.mode === "placement" && ex.stage !== undefined) { const r = P.stageScore[ex.stage] || [0, 0]; r[1]++; if (res.ok) r[0]++; P.stageScore[ex.stage] = r; }
   if (res.ok) {
     P.right++; P.combo++; P.maxCombo = Math.max(P.maxCombo, P.combo); beep("ok");
-    const praise = P.combo >= 5 ? `🔥 Chuỗi ${P.combo} câu đúng!` : pick(["Tuyệt vời!", "Chính xác!", "Giỏi lắm!", "Xuất sắc!", "Đúng rồi!"]);
+    const praise = ex.pre ? "Đúng rồi — bạn đã có trực giác tốt." : res.partial ? "Gần đúng" : "Chính xác";
     foot.className = "good";
     const showAns = ex.correctText && (ex.kind === "type" || ex.kind === "build" || ex.kind === "speak" || ex.tag === "Điền từ");
-    fb.innerHTML = `<div class="fb-title">✔ ${praise}</div>${res.note ? `<div class="fb-text">${res.note}</div>` : ""}${showAns ? `<div class="fb-text">${esc(ex.correctText)}${ex.item && ex.item.vi && ex.kind === "build" && ex.lang !== "vi" ? "" : ""}</div>` : ""}`;
+    fb.innerHTML = `<div class="fb-title">✓ ${praise}</div>${res.note ? `<div class="fb-text">${res.note}</div>` : ""}${showAns ? `<div class="fb-text">${esc(ex.correctText)}${ex.item && ex.item.vi && ex.kind === "build" && ex.lang !== "vi" ? "" : ""}</div>` : ""}`;
   } else {
     P.combo = 0; beep("bad");
     foot.className = "bad";
-    fb.innerHTML = `<div class="fb-title">✘ ${skipped ? "Đã bỏ qua" : "Chưa đúng"}</div><div class="fb-text">Đáp án đúng: <b>${esc(ex.correctText)}</b>${ex.explain ? `<br>💡 ${ex.explain}` : ""}</div>`;
-    if (P.mode !== "test" && P.mode !== "placement" && !P.retried.has(ex)) { P.retried.add(ex); P.queue.push(ex); P.total++; }
+    fb.innerHTML = `<div class="fb-title">${ex.pre ? "Chưa đúng — không sao, đây là câu thử trước khi học" : skipped ? "Đã bỏ qua" : "Chưa đúng"}</div><div class="fb-text">Đáp án: <b>${esc(ex.correctText)}</b>${ex.explain ? `<br>💡 ${ex.explain}` : ""}</div>`;
+    if (!["test", "placement", "tdiag"].includes(P.mode) && !ex.pre && !P.retried.has(ex)) { P.retried.add(ex); P.queue.push(ex); P.total++; }
   }
   renderPill();
   if (ex.sayAfter && res.ok) setTimeout(() => speak(ex.sayAfter), 150);
@@ -313,7 +321,12 @@ function endSession() {
     }
     if (P.mode === "review") { today().reviews++; title = "Ôn tập xong!"; icon = "🧠"; }
   }
-  S.studySecs = (S.studySecs || 0) + Math.min(secs, 3600);
+  addTime(Math.min(secs, 3600));
+  if (P.strand) markStrand(P.strand);
+  else if (P.mode === "review") markStrand("review");
+  else if (P.mode === "lesson") markStrand(P.lessonKey.endsWith("-3") ? "mfi" : "lfl");
+  const custom = P.onEnd ? P.onEnd({ acc, secs, right: P.right, answered: P.answered, firstTry: P.firstTry || {} }) : null;
+  if (custom) { title = custom.title || title; icon = custom.icon || icon; extra = (custom.html || "") + extra; }
   const goalBefore = (S.xpByDay[dayKey()] || 0) >= S.dailyGoal;
   if (xp) addXP(xp);
   const goalNow = (S.xpByDay[dayKey()] || 0) >= S.dailyGoal;
@@ -325,7 +338,7 @@ function endSession() {
   $("#skipBtn").style.visibility = "hidden";
   body.innerHTML = `<div class="result"><div class="trophy">${icon}</div><h1>${title}</h1>
     <div class="result-stats">
-      <div class="rstat" style="border-color:var(--gold)"><div class="rt" style="background:var(--gold)">Tổng XP</div><div class="rv" style="color:var(--gold)">⚡ ${xp}</div></div>
+      <div class="rstat" style="border-color:var(--gold)"><div class="rt" style="background:var(--gold)">Hôm nay</div><div class="rv" style="color:var(--gold)">${minutesToday()} phút</div></div>
       <div class="rstat" style="border-color:var(--green)"><div class="rt" style="background:var(--green)">Chính xác</div><div class="rv" style="color:var(--green)">🎯 ${acc}%</div></div>
       <div class="rstat" style="border-color:var(--blue)"><div class="rt" style="background:var(--blue)">Thời gian</div><div class="rv" style="color:var(--blue)">⏱ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}</div></div>
     </div><div class="muted" style="font-size:16px;line-height:1.6">${extra}</div></div>`;
@@ -386,7 +399,7 @@ const RENDER = {
   build(ex, body, api) {
     const chosen = [];
     body.innerHTML = `${ex.tag ? `<div class="ex-tag">${ex.tag}</div>` : ""}<div class="ex-title">${esc(ex.title)}</div>
-      ${ex.listen ? listenRow(ex.listen) : `<div class="prompt-row"><div class="mascot">🦊</div><div class="bubble">${ex.speakSource ? `<button class="mini-speak" data-say="${esc(ex.source)}">🔊</button>` : ""}${esc(ex.source)}</div></div>`}
+      ${ex.listen ? listenRow(ex.listen) : `<div class="prompt-row"><div class="bubble"><span class="src-lbl">${ex.lang === "vi" ? "Câu tiếng Anh" : "Câu tiếng Việt"}</span>${ex.speakSource ? `<button class="mini-speak" data-say="${esc(ex.source)}">🔊</button>` : ""}${esc(ex.source)}</div></div>`}
       <div class="answer-zone"></div><div class="bank">${ex.bank.map((t, i) => `<button class="tok" data-i="${i}">${esc(t)}</button>`).join("")}</div>`;
     wireSpeak(body);
     if (ex.listen) setTimeout(() => speak(ex.listen), 250); else if (ex.speakSource) setTimeout(() => speak(ex.source), 250);
@@ -469,7 +482,7 @@ const RENDER = {
       } catch (e) { msg.textContent = "Không mở được micro. Bạn vẫn có thể đọc to theo mẫu rồi đánh dấu ô bên dưới."; }
     };
     play.onclick = () => url && new Audio(url).play();
-    return () => { stop(); P.stopRec = null; return { ok: true, note: "Luyện nói đều đặn giúp cải thiện cả nghe lẫn phát âm." }; };
+    return () => { stop(); P.stopRec = null; markStrand("mfo"); return { ok: true, note: "Luyện nói đều đặn giúp cải thiện cả nghe lẫn phát âm." }; };
   },
   match(ex, body, api) {
     const left = shuffle(ex.items), right = shuffle(ex.items);
@@ -602,58 +615,49 @@ function renderLevel(v) {
 }
 
 /* ---------- views ---------- */
-let VIEW = "learn";
-$$(".nav-btn").forEach(b => b.onclick = () => { VIEW = b.dataset.view; $$(".nav-btn").forEach(x => x.classList.toggle("active", x === b)); renderAll(); });
+let VIEW = "today";
+function go(view) { VIEW = view; $$(".nav-btn").forEach(x => x.classList.toggle("active", x.dataset.view === view)); renderAll(); $("#view").scrollTop = 0; }
+$$(".nav-btn").forEach(b => b.onclick = () => go(b.dataset.view));
 
 function renderTop() {
-  const tx = S.xpByDay[dayKey()] || 0, lv = levelInfo();
-  $("#topbar").innerHTML = `<div class="stat goal" title="XP hôm nay / mục tiêu">🎯 ${tx}/${S.dailyGoal}</div><div class="stat fire" title="Chuỗi ngày học">🔥 ${S.streak}</div><div class="stat gem" title="Tổng XP">⚡ ${S.xp}</div><button class="stat lvl" id="topLvl" title="Trình độ hiện tại — bấm để xem chi tiết">🎓 ${lv.code} · ${lv.pct}%</button>`;
-  $("#topLvl").onclick = () => $('[data-view="level"]').click();
+  const lv = levelInfo(), m = minutesToday();
+  $("#topbar").innerHTML = `<div class="stat goal" title="Thời gian học hôm nay / mục tiêu">⏱ ${m}/${S.goalMin} phút</div><div class="stat fire" title="Số ngày học liên tiếp">📅 ${S.streak} ngày liên tiếp</div><button class="stat lvl" id="topLvl" title="Trình độ hiện tại — bấm để xem chi tiết">🎓 ${lv.code} · ${lv.pct}%</button>`;
+  $("#topLvl").onclick = () => go("level");
 }
 function renderRight() {
   const rb = $("#rightbar");
   if (!["learn", "review", "games"].includes(VIEW)) { rb.innerHTML = ""; return; }
-  const tx = S.xpByDay[dayKey()] || 0, d = today(), due = dueIds().length, nl = nextLesson();
-  const tasks = [
-    [due === 0 || d.reviews > 0, `Ôn tập ${due ? due + " mục đến hạn" : "(không có mục đến hạn)"}`],
-    [d.lessons >= 1, "Học ít nhất 1 bài mới"],
-    [d.games >= 1, "Chơi 1 trò chơi từ vựng"],
-    [tx >= S.dailyGoal, `Đạt ${S.dailyGoal} XP`]
-  ];
-  const lv = levelInfo();
-  rb.innerHTML = `<div class="card lv-mini" id="rbLvl"><h3>🎓 Trình độ ${lv.code} <span class="muted" style="font-size:13px;font-weight:600">· ${esc(lv.name)}</span></h3>${lv.next ? `<div class="goal-bar"><div style="width:${lv.pct}%;background:var(--purple)"></div></div><div class="muted">${lv.pct}% tới ${lv.next.code}</div>` : `<div class="muted">Đã hoàn thành lộ trình 🎉</div>`}</div>
-    <div class="card"><h3>🎯 Mục tiêu hôm nay</h3><div class="goal-bar"><div style="width:${Math.min(100, tx / S.dailyGoal * 100)}%"></div></div><div class="muted">${tx} / ${S.dailyGoal} XP</div></div>
-    <div class="card"><h3>📋 Kế hoạch hôm nay</h3>${tasks.map(([ok, t]) => `<div class="task ${ok ? "ok" : ""}"><span class="chk">${ok ? "✓" : ""}</span><span class="t">${t}</span></div>`).join("")}
-    <p class="muted" style="font-size:13px;margin:10px 0 0">Thứ tự hiệu quả nhất: ôn trước → học mới → chơi để củng cố.</p></div>
-    <div class="card"><h3>🔥 Chuỗi ${S.streak} ngày</h3><div class="muted">Kỷ lục: ${S.bestStreak} ngày. Học mỗi ngày dù chỉ 5 phút để giữ chuỗi!</div></div>
-    ${nl ? `<button class="btn primary wide" id="rbGo">${due >= 8 ? "Ôn tập ngay" : "Học bài tiếp theo"}</button>` : ""}`;
-  $("#rbLvl").onclick = () => $('[data-view="level"]').click();
-  const g = $("#rbGo"); if (g) g.onclick = () => due >= 8 ? startReview() : startLesson(lessonIndex(nl.key));
+  const lv = levelInfo(), m = minutesToday(), due = dueIds().length;
+  rb.innerHTML = `<div class="card lv-mini" id="rbLvl"><h3>🎓 Trình độ ${lv.code} <span class="muted" style="font-size:13px;font-weight:600">· ${esc(lv.name)}</span></h3>${lv.next ? `<div class="goal-bar"><div style="width:${lv.pct}%;background:var(--purple)"></div></div><div class="muted">${lv.pct}% tới ${lv.next.code}</div>` : `<div class="muted">Đã hoàn thành lộ trình chủ đề</div>`}</div>
+    <div class="card"><h3>⏱ Hôm nay</h3><div class="goal-bar"><div style="width:${Math.min(100, m / S.goalMin * 100)}%"></div></div><div class="muted">${m} / ${S.goalMin} phút · ${due} mục từ vựng đến hạn ôn</div>
+    <button class="btn ghost wide" style="margin-top:12px" id="rbToday">Xem kế hoạch hôm nay</button></div>`;
+  $("#rbLvl").onclick = () => go("level");
+  $("#rbToday").onclick = () => go("today");
 }
 function renderLearn(v) {
   const nl = nextLesson();
-  let html = `<h1 class="page">Lộ trình tiếng Anh</h1><p class="sub">${C.stages.length} chặng · ${UNIT_IDS.length} chủ đề · ${LESSONS.length} bài · Pre-A1 → B1. Mỗi chủ đề ≈ 1 tuần.</p>`;
+  let html = `<h1 class="page">Chủ đề giao tiếp</h1><p class="sub">${UNIT_IDS.length} chủ đề · ${LESSONS.length} bài · Pre-A1 → B1. Từ vựng, mẫu câu và hội thoại theo tình huống thực tế. Mỗi chủ đề ≈ 1 tuần.</p>`;
   C.stages.forEach((st, si) => {
     const firstIdx = LESSONS.findIndex(l => stageOfUnit(l.uid) === si);
     const locked = !isUnlocked(firstIdx);
-    html += `<div class="stage"><div class="stage-head"><div><h2>${esc(st.title)}</h2><p>${esc(st.desc)}</p></div>${locked && si > 0 ? `<button class="btn blue" data-skip="${si}">⏩ Nhảy cóc</button>` : ""}</div>`;
+    html += `<section class="stage"><div class="stage-head"><div><h2>${esc(st.title)}</h2><p>${esc(st.desc)}</p></div>${locked && si > 0 ? `<button class="btn ghost" data-skip="${si}">Kiểm tra để vượt chặng</button>` : ""}</div><div class="unit-grid">`;
     st.units.forEach(uid => {
       const u = C.units[uid], doneN = LESSON_KINDS.filter((_, i) => S.done[`${uid}-${i}`] !== undefined).length;
-      html += `<div class="unit"><div class="unit-banner" style="background:${u.color}"><div><h3>${u.icon} ${esc(u.title)}</h3><div class="uvi">${esc(u.vi)} · ${doneN}/${LESSON_KINDS.length} bài</div></div><button data-tip="${uid}">📘 Ngữ pháp</button></div><div class="nodes">`;
+      html += `<div class="unit-card"><div class="unit-top"><span class="unit-ic" style="background:${u.color}22;color:${u.color}">${u.icon}</span><div style="flex:1"><h3>${esc(u.vi)}</h3><div class="muted">${esc(u.title)} · ${doneN}/${LESSON_KINDS.length}</div></div><button class="btn-link" data-tip="${uid}">Ngữ pháp</button></div>
+        <div class="unit-prog"><div style="width:${doneN / LESSON_KINDS.length * 100}%;background:${u.color}"></div></div><ol class="lesson-list">`;
       LESSON_KINDS.forEach((k, i) => {
-        const idx = lessonIndex(`${uid}-${i}`), done = S.done[`${uid}-${i}`] !== undefined, un = isUnlocked(idx), cur = nl && nl.key === `${uid}-${i}`;
-        const off = [0, 50, -50, 40, 0][i];
-        html += `<div class="node-wrap" style="transform:translateX(${off}px)">${cur ? `<div class="start-tip">BẮT ĐẦU</div>` : ""}<button class="node ${done ? "done" : ""} ${cur ? "current" : ""}" style="background:${u.color}" data-lesson="${idx}" ${un ? "" : "disabled"} title="${k.name}">${un ? k.icon : "🔒"}</button><div class="node-label">${k.name}${done ? ` · ${S.done[`${uid}-${i}`]}%` : ""}</div></div>`;
+        const idx = lessonIndex(`${uid}-${i}`), sc = S.done[`${uid}-${i}`], done = sc !== undefined, un = isUnlocked(idx), cur = nl && nl.key === `${uid}-${i}`;
+        html += `<li><button class="lesson-row ${done ? "done" : ""} ${cur ? "current" : ""}" data-lesson="${idx}" ${un ? "" : "disabled"}><span class="lr-ic">${done ? "✓" : un ? k.icon : "🔒"}</span><span class="lr-name">${k.name}</span><span class="lr-sc">${done ? sc + "%" : cur ? "Tiếp theo →" : ""}</span></button></li>`;
       });
-      html += `</div></div>`;
+      html += `</ol></div>`;
     });
-    html += `</div>`;
+    html += `</div></section>`;
   });
   v.innerHTML = html;
   $$("[data-lesson]", v).forEach(b => b.onclick = () => startLesson(+b.dataset.lesson));
   $$("[data-tip]", v).forEach(b => b.onclick = () => showTip(b.dataset.tip));
   $$("[data-skip]", v).forEach(b => b.onclick = () => startSkipTest(+b.dataset.skip));
-  const cur = $(".node.current", v); if (cur) setTimeout(() => cur.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+  const cur = $(".lesson-row.current", v); if (cur) setTimeout(() => cur.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
 }
 function renderReview(v) {
   const due = dueIds().length, total = learnedIds().length;
@@ -680,14 +684,22 @@ function renderWords(v) {
 function renderRoadmap(v) {
   let wk = 0;
   const K = LESSON_KINDS.length;
-  v.innerHTML = `<h1 class="page">Lộ trình ${UNIT_IDS.length} tuần · Pre-A1 → B1</h1><p class="sub">Bám khung CEFR của Hội đồng châu Âu, kết hợp các phương pháp đã được nghiên cứu chứng minh hiệu quả.</p>
-    <div class="card" style="margin-bottom:22px"><h3>🔬 Vì sao học theo cách này?</h3>
-      <div class="method"><b>Lặp lại ngắt quãng + tự nhớ lại</b> — ôn đúng lúc sắp quên và phải <i>tự nhớ ra</i> đáp án (không chỉ đọc lại) giúp nhớ lâu hơn nhiều so với học dồn. App tự xếp lịch ôn 1 → 2 → 4 → 8 → 16 ngày.</div>
-      <div class="method"><b>Khó dần theo độ nhớ</b> — từ mới chỉ cần nhận diện; khi đã nhớ chắc, app chuyển sang tự gõ, nghe chép, nói. Đủ lần lặp trước rồi mới giãn cách.</div>
-      <div class="method"><b>Theo khung CEFR</b> — mỗi chặng ứng với một mốc trình độ và các việc "tôi có thể làm" cụ thể (xem mục 🎓 Trình độ).</div>
-      <div class="method"><b>Truyện hội thoại</b> — đọc và nghe trong ngữ cảnh, có câu hỏi kiểm tra hiểu ngay giữa truyện.</div>
-      <div class="method"><b>Shadowing (nói đuổi)</b> — nghe mẫu rồi nói to theo, ghi âm để tự so sánh; cải thiện cả nghe lẫn phát âm. Người mới nên bắt đầu bằng nghe kỹ, rồi mới nói theo.</div>
-      <div class="method"><b>Cân bằng 6 kỹ năng</b> — từ vựng, ngữ pháp, nghe, đọc, viết, nói được đo riêng để biết mình yếu ở đâu.</div></div>
+  v.innerHTML = `<h1 class="page">Phương pháp & lộ trình</h1><p class="sub">EngQuest được thiết kế dựa trên các nghiên cứu về tiếp thu ngôn ngữ thứ hai (SLA) và khoa học trí nhớ — không chỉ là trò chơi.</p>
+    <div class="card" style="margin-bottom:22px"><h3>🔬 Những nguyên tắc app áp dụng</h3>
+      <div class="method"><b>Bốn mảng cân bằng (Paul Nation)</b> — một khóa học tốt chia thời gian gần như đều cho: tiếp nhận có nghĩa (đọc/nghe), sản sinh có nghĩa (viết/nói), học có chủ đích (ngữ pháp/từ vựng) và luyện lưu loát. Trang <b>Hôm nay</b> xếp buổi học theo đúng 4 mảng này, cộng thêm ôn tập.</div>
+      <div class="method"><b>Dạy ngữ pháp tường minh</b> — các tổng hợp nghiên cứu cho thấy giải thích quy tắc rõ ràng hiệu quả hơn để người học tự đoán, và hiệu quả kéo dài. Mỗi bài thì đều có khái niệm, cấu trúc, cách dùng và lưu ý riêng cho người Việt.</div>
+      <div class="method"><b>Sơ đồ khái niệm (Concept-Based Instruction)</b> — thì được dạy bằng dòng thời gian trực quan và ý tưởng "thời gian × khía cạnh", thay vì danh sách quy tắc rời rạc. Bạn được khuyến khích tự giải thích lại bằng lời.</div>
+      <div class="method"><b>Hiểu trước, nói sau (Processing Instruction)</b> — bài thì bắt đầu bằng câu hỏi "câu này nghĩa là gì?" để tập nối hình thức với ý nghĩa, rồi mới đến chọn, điền và sửa lỗi.</div>
+      <div class="method"><b>Thử trước khi học</b> — đoán đáp án trước khi được dạy (kể cả đoán sai) giúp nhớ bài học sau đó tốt hơn.</div>
+      <div class="method"><b>Phản hồi có giải thích</b> — mọi câu sai đều kèm lý do ngữ pháp, không chỉ "sai".</div>
+      <div class="method"><b>Học theo khối rồi trộn</b> — luyện riêng một thì trước, sau đó trộn với các thì cũ. Kết hợp cả hai cho kết quả tốt hơn chỉ dùng một kiểu.</div>
+      <div class="method"><b>Lặp lại ngắt quãng & tự nhớ lại</b> — câu sai quay lại sớm, câu đúng giãn dần 1 → 2 → 4 → 8 → 16 ngày; càng nhớ chắc, bài càng khó (nhận diện → tự viết → nghe chép → nói).</div>
+      <div class="method"><b>Lưu loát qua lặp lại có áp lực thời gian</b> — nói cùng một nội dung 3 lần với thời gian giảm dần (biến thể tự học của hoạt động 4/3/2).</div>
+      <div class="method"><b>Shadowing</b> — nghe mẫu rồi nói theo, ghi âm để tự so sánh.</div></div>
+    <div class="card" style="margin-bottom:22px"><h3>⏳ Khóa Các thì — cấu trúc mỗi bài</h3><ol class="steps">
+      <li><b>Thử trước</b>: 1–2 câu đoán nhanh.</li><li><b>Khái niệm</b>: dòng thời gian, cấu trúc, cách dùng, dấu hiệu, lỗi người Việt hay mắc.</li>
+      <li><b>Luyện có cấu trúc</b>: hiểu nghĩa → chọn → điền → sửa lỗi, mỗi câu có giải thích.</li><li><b>Ôn xen kẽ</b>: vài câu từ các thì đã học.</li>
+      <li><b>Đọc trong ngữ cảnh</b>: đoạn văn chọn dạng động từ.</li><li><b>Viết về bản thân</b>: so với câu mẫu và tự soát.</li></ol></div>
     <div class="card" style="margin-bottom:22px"><h3>🗓️ Một ngày học hiệu quả (15–25 phút)</h3><ol class="steps">
       <li><b>Ôn tập trước (5 phút)</b> — làm hết các mục đến hạn.</li>
       <li><b>Học 1 bài mới (7–10 phút)</b> — đọc mẹo ngữ pháp 📘 trước bài "Mẫu câu".</li>
@@ -704,23 +716,23 @@ function renderRoadmap(v) {
 }
 function renderProfile(v) {
   const days = [...Array(7)].map((_, i) => { const t = Date.now() - (6 - i) * DAY; return { k: dayKey(t), lbl: ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(t).getDay()] }; });
-  const max = Math.max(S.dailyGoal, ...days.map(d => S.xpByDay[d.k] || 0));
+  const mins = k => Math.round((S.secByDay[k] || 0) / 60), max = Math.max(S.goalMin, ...days.map(d => mins(d.k)));
   const done = Object.keys(S.done).length;
   v.innerHTML = `<h1 class="page">Hồ sơ</h1><p class="sub">Theo dõi tiến độ và tùy chỉnh việc học.</p>
     <div class="stats-grid"><div class="stat-box"><span style="font-size:30px">🔥</span><div><div class="sv">${S.streak}</div><div class="sl">Chuỗi ngày (kỷ lục ${S.bestStreak})</div></div></div>
-    <div class="stat-box"><span style="font-size:30px">⚡</span><div><div class="sv">${S.xp}</div><div class="sl">Tổng XP</div></div></div>
+    <div class="stat-box"><span style="font-size:30px">⏱</span><div><div class="sv">${Math.round((S.studySecs || 0) / 60)}</div><div class="sl">Tổng số phút đã học</div></div></div>
     <div class="stat-box"><span style="font-size:30px">📗</span><div><div class="sv">${done}/${LESSONS.length}</div><div class="sl">Bài đã xong</div></div></div>
     <div class="stat-box"><span style="font-size:30px">📚</span><div><div class="sv">${learnedIds().length}</div><div class="sl">Từ & câu đã học</div></div></div></div>
-    <div class="card" style="margin-bottom:20px"><h3>XP 7 ngày qua</h3><div class="chart">${days.map(d => { const x = S.xpByDay[d.k] || 0; return `<div class="bar"><span>${x}</span><div style="height:${x / max * 100}%;background:${x >= S.dailyGoal ? "var(--green)" : "var(--blue)"}"></div>${d.lbl}</div>`; }).join("")}</div></div>
+    <div class="card" style="margin-bottom:20px"><h3>Số phút học 7 ngày qua</h3><div class="chart">${days.map(d => { const x = mins(d.k); return `<div class="bar"><span>${x}</span><div style="height:${x / max * 100}%;background:${x >= S.goalMin ? "var(--green)" : "var(--blue)"}"></div>${d.lbl}</div>`; }).join("")}</div></div>
     <div class="card"><h3>⚙️ Cài đặt</h3>
-      <div class="setting"><span>Mục tiêu mỗi ngày</span><select id="sGoal">${[[10, "Nhẹ nhàng · 10 XP"], [20, "Vừa phải · 20 XP"], [30, "Nghiêm túc · 30 XP"], [50, "Cấp tốc · 50 XP"]].map(([n, l]) => `<option value="${n}" ${S.dailyGoal === n ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="setting"><span>Mục tiêu mỗi ngày</span><select id="sGoal">${[[10, "10 phút · duy trì"], [15, "15 phút · khuyên dùng"], [25, "25 phút · nghiêm túc"], [40, "40 phút · tăng tốc"]].map(([n, l]) => `<option value="${n}" ${S.goalMin === n ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="setting"><span>Giọng đọc</span><select id="sVoice"><option value="">Mặc định (en-US)</option>${voices.map(x => `<option ${S.settings.voice === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
       <div class="setting"><span>Tốc độ đọc: <b id="rateV">${S.settings.rate}</b></span><input type="range" id="sRate" min="0.5" max="1.3" step="0.05" value="${S.settings.rate}"><button class="mini-speak" id="sTest">🔊 Thử</button></div>
       <div class="setting"><span>Âm thanh hiệu ứng</span><input type="checkbox" id="sSound" ${S.settings.sound ? "checked" : ""}></div>
       <div class="setting"><span>Xóa toàn bộ tiến độ</span><button class="btn red" id="sReset" style="padding:8px 14px;font-size:13px">Đặt lại</button></div>
       <p class="muted" style="font-size:13px">Mẹo: thêm giọng tiếng Anh trong Windows → Settings → Time & Language → Speech → Add voices.</p></div>
     ${D ? `<div class="card" style="margin-top:20px"><h3>🔄 Cập nhật · phiên bản ${esc(UPD.appVersion)}</h3><div id="updBox"></div></div>` : ""}`;
-  $("#sGoal").onchange = e => { S.dailyGoal = +e.target.value; save(); renderTop(); };
+  $("#sGoal").onchange = e => { S.goalMin = +e.target.value; save(); renderTop(); };
   $("#sVoice").onchange = e => { S.settings.voice = e.target.value; save(); };
   $("#sRate").oninput = e => { S.settings.rate = +e.target.value; $("#rateV").textContent = S.settings.rate; save(); };
   $("#sTest").onclick = () => speak("Hello! Let's learn English together.");
@@ -738,11 +750,13 @@ const GAMES = [
   { id: "tf", icon: "✅", name: "Đúng hay Sai?", desc: "45 giây phản xạ: từ và nghĩa có khớp không? Phím ← Sai, → Đúng.", run: gameTF }
 ];
 function renderGames(v) {
-  v.innerHTML = `<h1 class="page">Trò chơi từ vựng</h1><p class="sub">Dùng các từ bạn đã học (${learnedWords().length} từ). Nhận XP theo điểm.</p>
+  v.innerHTML = `<h1 class="page">Luyện phản xạ</h1><p class="sub">Mảng <b>lưu loát</b>: dùng những gì đã biết (${learnedWords().length} từ) nhanh hơn, dưới áp lực thời gian. Không học nội dung mới ở đây — chỉ tăng tốc độ xử lý.</p>
     <div class="games-grid">${GAMES.map(g => `<button class="game-card" data-g="${g.id}"><div class="gi">${g.icon}</div><h3>${g.name}</h3><p>${g.desc}</p><div class="best">${S.games[g.id] ? `🏅 Kỷ lục: ${S.games[g.id]}` : "Chưa chơi"}</div></button>`).join("")}</div>`;
   $$("[data-g]", v).forEach(b => b.onclick = () => GAMES.find(g => g.id === b.dataset.g).run());
 }
+let G0 = 0;
 function gameShell(name, inner) {
+  G0 = Date.now();
   const el = $("#game"); el.classList.remove("hidden");
   el.innerHTML = `<div class="game-top"><button class="icon-btn" id="gClose">✕</button><span>${name}</span><div class="grow"></div><span id="gInfo"></span><span>Điểm: <b id="gScore">0</b></span></div><div class="game-area" id="gArea">${inner}</div>`;
   $("#gClose").onclick = () => endGame(null, true);
@@ -757,10 +771,10 @@ function endGame(score, quit) {
   const best = S.games[id] || 0, rec = score > best;
   if (rec) S.games[id] = score;
   const xp = Math.min(15, 3 + Math.floor(score / 3));
-  today().games++; addXP(xp); save(); beep("win");
+  today().games++; addXP(xp); addTime(Math.min(600, Math.round((Date.now() - (G0 || Date.now())) / 1000))); markStrand("flu"); save(); beep("win");
   $("#gArea").innerHTML = `<div class="game-center result"><div class="trophy">${rec ? "🏅" : "🎮"}</div><h1>${rec ? "Kỷ lục mới!" : "Hết giờ!"}</h1>
     <div class="result-stats"><div class="rstat" style="border-color:var(--orange)"><div class="rt" style="background:var(--orange)">Điểm</div><div class="rv" style="color:var(--orange)">${score}</div></div>
-    <div class="rstat" style="border-color:var(--gold)"><div class="rt" style="background:var(--gold)">XP</div><div class="rv" style="color:var(--gold)">⚡ ${xp}</div></div></div>
+    <div class="rstat" style="border-color:var(--gold)"><div class="rt" style="background:var(--gold)">Kỷ lục</div><div class="rv" style="color:var(--gold)">${Math.max(best, score)}</div></div></div>
     <button class="btn primary" id="gAgain">Chơi lại</button> &nbsp; <button class="btn ghost" id="gExit">Thoát</button></div>`;
   $("#gAgain").onclick = () => GAMES.find(g => g.id === id).run();
   $("#gExit").onclick = () => { $("#game").classList.add("hidden"); renderAll(); };
@@ -920,7 +934,7 @@ function wireUpd(root) {
 }
 function refreshUpd() {
   const box = $("#updBox"); if (box) { box.innerHTML = `<p>${updText()}</p>${updButtons()} <button class="btn ghost" data-upd="releases">Xem các phiên bản</button>`; wireUpd(box); }
-  const f = $(".sidebar-foot"); if (f && UPD.appVersion) f.innerHTML = `Cáo Ken đồng hành cùng bạn 🦊<br>v${esc(UPD.appVersion)}${UPD.state === "available" || UPD.state === "downloaded" ? ' · <b style="color:var(--green)">có bản mới!</b>' : ""}`;
+  const f = $(".sidebar-foot"); if (f && UPD.appVersion) f.innerHTML = `Học có phương pháp<br>v${esc(UPD.appVersion)}${UPD.state === "available" || UPD.state === "downloaded" ? ' · <b style="color:var(--green)">có bản mới!</b>' : ""}`;
 }
 if (D) {
   D.version().then(v => { UPD.appVersion = v; refreshUpd(); });
@@ -941,13 +955,18 @@ if (D) {
 }
 
 /* ---------- boot ---------- */
+const VIEWS = { level: renderLevel, learn: renderLearn, review: renderReview, games: renderGames, words: renderWords, roadmap: renderRoadmap, profile: renderProfile };
 function renderAll() {
   renderTop();
   const v = $("#view");
-  ({ level: renderLevel, learn: renderLearn, review: renderReview, games: renderGames, words: renderWords, roadmap: renderRoadmap, profile: renderProfile })[VIEW](v);
+  (VIEWS[VIEW] || VIEWS.learn)(v);
   renderRight();
 }
-checkStreakBroken(); renderAll();
+// API cho các module khác (khóa Các thì…)
+window.EQ = { S, save, C, $, $$, esc, shuffle, sample, pick, norm, lev, speak, beep, toast, dayKey, DAY, today, addTime, markStrand, minutesToday,
+  startSession, RENDER, VIEWS, GAMES, go, renderAll, openModal, closeModal, wireSpeak, listenRow, skillHit, levelInfo, dueIds, startReview, startLesson, nextLesson, lessonIndex, LESSONS, gameShell, endGame, timer, floatMsg,
+  setG: g => { G = g; }, cur: () => P && P.queue[0] };
+window.__EQ = window.EQ;
+document.addEventListener("DOMContentLoaded", () => { checkStreakBroken(); renderAll(); });
 setInterval(() => { if (!P && !G) renderTop(); }, 60000);
-window.__EQ = { S, LESSONS, startLesson, startReview, cur: () => P && P.queue[0] };
 })();
