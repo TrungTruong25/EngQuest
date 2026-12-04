@@ -5,12 +5,12 @@ const C = window.COURSE;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const DAY = 86400000;
-const MAX_HEARTS = 5, HEART_REGEN_MS = 30 * 60000;
 const SRS_DAYS = [0, 1, 2, 4, 8, 16]; // box 1..5 → số ngày tới lần ôn tiếp theo
 const LESSON_KINDS = [
   { key: "w1", name: "Từ vựng 1", icon: "⭐" },
   { key: "w2", name: "Từ vựng 2", icon: "📘" },
   { key: "s", name: "Mẫu câu", icon: "💬" },
+  { key: "st", name: "Truyện", icon: "📖" },
   { key: "cp", name: "Kiểm tra", icon: "🏆" }
 ];
 
@@ -20,7 +20,7 @@ const sample = (a, n) => shuffle(a).slice(0, n);
 const pick = a => a[Math.random() * a.length | 0];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-const CONTRACTIONS = { "i'm": "i am", "you're": "you are", "we're": "we are", "they're": "they are", "he's": "he is", "she's": "she is", "it's": "it is", "that's": "that is", "what's": "what is", "don't": "do not", "doesn't": "does not", "didn't": "did not", "can't": "cannot", "won't": "will not", "isn't": "is not", "aren't": "are not", "i'd": "i would", "i'll": "i will", "let's": "let us", "there's": "there is" };
+const CONTRACTIONS = { "i'm": "i am", "you're": "you are", "we're": "we are", "they're": "they are", "he's": "he is", "she's": "she is", "it's": "it is", "that's": "that is", "what's": "what is", "don't": "do not", "shouldn't": "should not", "haven't": "have not", "hasn't": "has not", "wasn't": "was not", "weren't": "were not", "couldn't": "could not", "wouldn't": "would not", "i've": "i have", "you've": "you have", "we've": "we have", "they've": "they have", "doesn't": "does not", "didn't": "did not", "can't": "cannot", "won't": "will not", "isn't": "is not", "aren't": "are not", "i'd": "i would", "i'll": "i will", "let's": "let us", "there's": "there is" };
 const norm = s => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[.,!?;:"“”()]/g, " ").replace(/\s+/g, " ").trim()
   .split(" ").map(w => CONTRACTIONS[w] || w).join(" ").replace(/\bcan not\b/g, "cannot");
 const tokens = s => s.replace(/[.,!?;:]/g, "").split(/\s+/).filter(Boolean);
@@ -33,17 +33,18 @@ function lev(a, b) {
 function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2700); }
 
 /* ---------- state ---------- */
-const DEFAULT = { xp: 0, xpByDay: {}, streak: 0, bestStreak: 0, lastDay: null, hearts: MAX_HEARTS, heartsAt: Date.now(), dailyGoal: 20, done: {}, skipStage: 0, srs: {}, daily: {}, games: {}, settings: { rate: 0.9, voice: "", sound: true } };
+const DEFAULT = { ver: 2, xp: 0, xpByDay: {}, streak: 0, bestStreak: 0, lastDay: null, dailyGoal: 20, skills: {}, placement: null, done: {}, skipStage: 0, srs: {}, daily: {}, games: {}, settings: { rate: 0.9, voice: "", sound: true } };
 let S;
-try { S = Object.assign(structuredClone(DEFAULT), JSON.parse(localStorage.getItem("engquest") || "{}")); } catch { S = structuredClone(DEFAULT); }
+let RAW = {};
+try { RAW = JSON.parse(localStorage.getItem("engquest") || "{}") || {}; } catch { }
+S = Object.assign(structuredClone(DEFAULT), RAW, { ver: RAW.ver || (Object.keys(RAW).length ? 1 : 2) });
 S.settings = Object.assign({}, DEFAULT.settings, S.settings);
+if ((S.ver || 1) < 2) { // v1 có 4 bài/chủ đề (bài 4 = Kiểm tra) → v2 có 5 bài (thêm Truyện)
+  const d = {}; Object.entries(S.done || {}).forEach(([k, v]) => { const [u, i] = k.split("-"); d[i === "3" ? `${u}-4` : k] = v; if (i === "3") d[`${u}-3`] = v; });
+  S.done = d; S.ver = 2; delete S.hearts; delete S.heartsAt;
+}
 const save = () => localStorage.setItem("engquest", JSON.stringify(S));
 
-function regenHearts() {
-  if (S.hearts >= MAX_HEARTS) { S.heartsAt = Date.now(); return; }
-  const n = Math.floor((Date.now() - S.heartsAt) / HEART_REGEN_MS);
-  if (n > 0) { S.hearts = Math.min(MAX_HEARTS, S.hearts + n); S.heartsAt += n * HEART_REGEN_MS; save(); }
-}
 function today() { const k = dayKey(); if (!S.daily[k]) S.daily[k] = { lessons: 0, games: 0, reviews: 0 }; return S.daily[k]; }
 function checkStreakBroken() {
   if (!S.lastDay) return;
@@ -54,6 +55,12 @@ function addXP(n) {
   const k = dayKey();
   if (S.lastDay !== k) { S.streak = S.lastDay === dayKey(Date.now() - DAY) ? S.streak + 1 : 1; S.lastDay = k; S.bestStreak = Math.max(S.bestStreak, S.streak); }
   S.xp += n; S.xpByDay[k] = (S.xpByDay[k] || 0) + n; save();
+}
+
+const SKILLS = { vocab: ["Từ vựng", "📚"], grammar: ["Ngữ pháp", "🧩"], listen: ["Nghe", "🎧"], read: ["Đọc hiểu", "📖"], write: ["Viết", "✍️"], speak: ["Nói", "🗣️"] };
+function skillHit(sk, ok) { // trung bình động: phản ánh phong độ gần đây
+  if (!sk) return; const r = S.skills[sk] || { n: 0, ema: 0.5 };
+  const v = ok ? 1 : 0; r.n++; r.ema = r.n === 1 ? v : r.ema * 0.85 + v * 0.15; S.skills[sk] = r;
 }
 
 /* ---------- course model ---------- */
@@ -128,35 +135,35 @@ function distract(item, pool, n, field) {
 }
 function exPickMeaning(w, pool) { // en → vi, thẻ hình
   const opts = shuffle([w, ...distract(w, pool, 3, "vi")]);
-  return { kind: "choice", item: w, free: true, tag: "Từ mới · không mất tim", title: "Chọn nghĩa đúng", word: w.en, speakText: w.en, cards: true,
+  return { kind: "choice", item: w, skill: "vocab", tag: "Từ mới", title: "Chọn nghĩa đúng", word: w.en, speakText: w.en, cards: true,
     options: opts.map(o => ({ label: o.vi, em: o.emoji })), answer: opts.indexOf(w), correctText: `${w.en} = ${w.vi}` };
 }
 function exViToEn(w, pool) {
   const opts = shuffle([w, ...distract(w, pool, 3, "en")]);
-  return { kind: "choice", item: w, title: `Từ nào nghĩa là “${w.vi}”?`, emojiHint: w.emoji,
+  return { kind: "choice", item: w, skill: "vocab", title: `Từ nào nghĩa là “${w.vi}”?`, emojiHint: w.emoji,
     options: opts.map(o => ({ label: o.en, speak: o.en })), answer: opts.indexOf(w), correctText: w.en, sayAfter: w.en };
 }
 function exListenChoice(w, pool) {
   const opts = shuffle([w, ...distract(w, pool, 3, "en")]);
-  return { kind: "choice", item: w, tag: "Nghe", title: "Bạn nghe thấy từ nào?", listen: w.en,
+  return { kind: "choice", item: w, skill: "listen", tag: "Nghe", title: "Bạn nghe thấy từ nào?", listen: w.en,
     options: opts.map(o => ({ label: o.en })), answer: opts.indexOf(w), correctText: `${w.en} — ${w.vi}` };
 }
-function exType(w) { return { kind: "type", item: w, title: `Viết bằng tiếng Anh: “${w.vi}”`, emojiHint: w.emoji, expected: [w.en], correctText: w.en, sayAfter: w.en, fuzzy: true }; }
-function exMatch(words) { return { kind: "match", items: words, title: "Ghép các cặp từ" }; }
+function exType(w) { return { kind: "type", item: w, skill: "write", title: `Viết bằng tiếng Anh: “${w.vi}”`, emojiHint: w.emoji, expected: [w.en], correctText: w.en, sayAfter: w.en, fuzzy: true }; }
+function exMatch(words) { return { kind: "match", skill: "vocab", items: words, title: "Ghép các cặp từ" }; }
 function exBuildEn(s, sentPool) { // vi → en
   const t = tokens(s.en);
   const extra = sample([...new Set(sentPool.filter(x => x.id !== s.id).flatMap(x => tokens(x.en)))].filter(x => !t.map(y => y.toLowerCase()).includes(x.toLowerCase())), Math.min(4, Math.max(2, 9 - t.length)));
-  return { kind: "build", item: s, title: "Dịch câu này", source: s.vi, bank: shuffle([...t, ...extra]), expected: s.en, correctText: s.en, sayAfter: s.en };
+  return { kind: "build", item: s, skill: "grammar", title: "Dịch câu này", source: s.vi, bank: shuffle([...t, ...extra]), expected: s.en, correctText: s.en, sayAfter: s.en };
 }
 function exBuildVi(s, sentPool) { // en → vi
   const t = tokens(s.vi);
   const extra = sample([...new Set(sentPool.filter(x => x.id !== s.id).flatMap(x => tokens(x.vi)))].filter(x => !t.map(y => y.toLowerCase()).includes(x.toLowerCase())), 3);
-  return { kind: "build", item: s, title: "Dịch sang tiếng Việt", source: s.en, speakSource: true, bank: shuffle([...t, ...extra]), expected: s.vi, correctText: s.vi, lang: "vi" };
+  return { kind: "build", item: s, skill: "read", title: "Dịch sang tiếng Việt", source: s.en, speakSource: true, bank: shuffle([...t, ...extra]), expected: s.vi, correctText: s.vi, lang: "vi" };
 }
 function exListenBuild(s, sentPool) {
-  const e = exBuildEn(s, sentPool); e.title = "Nghe và sắp xếp câu"; e.tag = "Nghe"; e.listen = s.en; e.source = null; return e;
+  const e = exBuildEn(s, sentPool); e.title = "Nghe và sắp xếp câu"; e.tag = "Nghe"; e.skill = "listen"; e.listen = s.en; e.source = null; return e;
 }
-function exDictation(s) { return { kind: "type", item: s, tag: "Nghe", title: "Nghe và viết lại câu", listen: s.en, expected: [s.en], correctText: s.en, multiline: true, hintText: `Nghĩa: ${s.vi}` }; }
+function exDictation(s) { return { kind: "type", item: s, skill: "listen", tag: "Nghe", title: "Nghe và viết lại câu", listen: s.en, expected: [s.en], correctText: s.en, multiline: true, hintText: `Nghĩa: ${s.vi}` }; }
 function exFill(s, wordPool) {
   const t = tokens(s.en);
   const cands = t.map((w, i) => [w, i]).filter(([w]) => /^[a-z']{2,}$/i.test(w) && !/^(a|an|the|i)$/i.test(w));
@@ -165,9 +172,13 @@ function exFill(s, wordPool) {
   const pool = [...new Set(wordPool.map(w => w.en).filter(x => !x.includes(" ")).concat(ALL_SENTS.flatMap(x => tokens(x.en)).filter(x => /^[a-z]{3,}$/.test(x))))];
   const opts = shuffle([word, ...sample(pool.filter(x => x.toLowerCase() !== word.toLowerCase()), 3)]);
   const shown = t.map((w, i) => i === idx ? '<span class="blank" data-blank>____</span>' : esc(w)).join(" ") + (/[?]$/.test(s.en) ? "?" : ".");
-  return { kind: "choice", item: s, tag: "Điền từ", title: "Chọn từ còn thiếu", sentenceHtml: shown, sub: s.vi,
+  return { kind: "choice", item: s, skill: "grammar", tag: "Điền từ", title: "Chọn từ còn thiếu", sentenceHtml: shown, sub: s.vi,
     options: opts.map(o => ({ label: o })), answer: opts.indexOf(word), correctText: s.en, sayAfter: s.en };
 }
+
+function exSpeak(s) { return { kind: "speak", item: s, skill: "speak", tag: "Luyện nói · Shadowing", title: "Nghe rồi nói to theo", text: s.en, vi: s.vi, correctText: s.en }; }
+function exStory(uid) { const st = C.units[uid].story; return { kind: "story", skill: null, story: st, title: st.title, correctText: "" }; }
+function exStoryLine(uid, i) { const [, en, vi] = C.units[uid].story.lines[i]; return exSpeak({ id: null, en, vi }); }
 
 function buildLesson(l) {
   const uid = l.uid, words = unitWords(uid), sents = unitSents(uid);
@@ -189,6 +200,12 @@ function buildLesson(l) {
     sample(sents, 2).forEach(s => ex.push(exDictation(s)));
     ex.push(exMatch(sample(words, 5)));
     ex = shuffle(ex);
+    ex.push(exSpeak(pick(sents)));
+  } else if (l.i === 3) {
+    const st = C.units[uid].story;
+    ex = [exStory(uid)];
+    if (st) sample(st.lines.map((_, i) => i), 2).sort((a, b) => a - b).forEach(i => ex.push(exStoryLine(uid, i)));
+    ex.push(exDictation(pick(sents)));
   } else {
     ex = mixedExercises([uid], 14);
   }
@@ -205,8 +222,10 @@ function mixedExercises(uids, n) {
 function buildReview(ids) {
   return ids.map(id => {
     const it = itemById(id);
-    if (it.t === "w") { const pool = ALL_WORDS; return pick([exViToEn, exListenChoice, exType, exPickMeaning])(it, pool); }
-    const g = pick([exBuildEn, exFill, exListenBuild, exDictation, exBuildVi]);
+    const box = (S.srs[id] || {}).box || 1;
+    // càng nhớ chắc → bài càng khó (nhận diện → nhớ lại → tự viết/nghe chép)
+    if (it.t === "w") return pick(box <= 1 ? [exPickMeaning, exViToEn] : box <= 3 ? [exViToEn, exListenChoice, exType] : [exType, exType, exListenChoice])(it, ALL_WORDS);
+    const g = pick(box <= 1 ? [exBuildEn, exFill, exBuildVi] : box <= 3 ? [exBuildEn, exListenBuild, exFill, exDictation] : [exDictation, exListenBuild, exSpeak]);
     return g(it, g === exFill ? ALL_WORDS : ALL_SENTS);
   });
 }
@@ -214,78 +233,94 @@ function buildReview(ids) {
 /* ---------- lesson player ---------- */
 let P = null; // phiên học hiện tại
 function startSession(opts) {
-  regenHearts();
-  if (opts.mode === "lesson" && S.hearts <= 0) return showNoHearts();
-  P = { ...opts, queue: [...opts.exercises], total: opts.exercises.length, doneCount: 0, right: 0, answered: 0, combo: 0, maxCombo: 0, retried: new Set(), t0: Date.now(), state: "answer", check: null };
+  P = { ...opts, queue: [...opts.exercises], total: opts.exercises.length, doneCount: 0, right: 0, answered: 0, combo: 0, maxCombo: 0, retried: new Set(), stageScore: {}, t0: Date.now(), state: "answer", check: null, levelBefore: levelInfo().idx };
   $("#lesson").classList.remove("hidden");
   renderExercise();
 }
-function renderHeartsPill() {
-  $("#lessonHearts").innerHTML = P.mode === "lesson" ? `❤️ ${S.hearts}` : P.mode === "test" ? "🎯" : "🔁";
+function renderPill() {
+  $("#lessonHearts").innerHTML = P.mode === "test" || P.mode === "placement" ? `🎯 ${P.right}/${P.answered}` : P.combo >= 2 ? `<span style="color:var(--orange)">🔥 ${P.combo}</span>` : P.mode === "review" ? "🔁" : "";
 }
 function renderExercise() {
   const ex = P.queue[0];
   $("#lessonProgress").style.width = (P.doneCount / P.total * 100) + "%";
-  renderHeartsPill();
+  renderPill();
   const foot = $("#lessonFoot"); foot.className = ""; $("#feedback").innerHTML = "";
   const cb = $("#checkBtn"); cb.textContent = "Kiểm tra"; cb.disabled = true;
-  $("#skipBtn").style.visibility = ex.kind === "match" ? "hidden" : "visible";
+  const sk = $("#skipBtn");
+  sk.style.visibility = ex.kind === "match" || ex.kind === "story" ? "hidden" : "visible";
+  sk.textContent = ex.kind === "speak" ? "Không nói lúc này" : "Bỏ qua";
   P.state = "answer";
-  const body = $("#lessonBody"); body.innerHTML = ""; body.scrollTop = 0;
+  const body = $("#lessonBody"); body.innerHTML = ""; body.scrollTop = 0; body._key = body._enter = null; P.stopRec = null;
   const api = { setReady: b => { if (P.state === "answer") cb.disabled = !b; }, auto: () => doCheck() };
   P.check = RENDER[ex.kind](ex, body, api);
 }
 function doCheck(skipped = false) {
   if (P.state !== "answer") return;
   const ex = P.queue[0];
+  const foot = $("#lessonFoot"), fb = $("#feedback"), cb = $("#checkBtn");
+  if (P.stopRec) P.stopRec();
+  if (skipped && ex.kind === "speak") { // không bắt buộc nói (VD đang ở nơi công cộng)
+    P.state = "feedback"; foot.className = "good";
+    fb.innerHTML = `<div class="fb-title">👌 Lần sau nhớ nói to nhé!</div><div class="fb-text">${esc(ex.text)}</div>`;
+    cb.disabled = false; cb.textContent = "Tiếp tục"; cb.focus(); return;
+  }
   const res = skipped ? { ok: false } : P.check();
   P.state = "feedback"; P.answered++;
-  const foot = $("#lessonFoot"), fb = $("#feedback");
-  if (ex.kind === "match") { res.ok = true; }
-  else if (ex.item) srsUpdate(ex.item, res.ok);
+  if (ex.kind === "match" || ex.kind === "story") res.ok = true;
+  else if (ex.item && ex.item.id) srsUpdate(ex.item, res.ok);
+  skillHit(ex.skill, res.ok && !res.partial);
+  if (P.mode === "placement" && ex.stage !== undefined) { const r = P.stageScore[ex.stage] || [0, 0]; r[1]++; if (res.ok) r[0]++; P.stageScore[ex.stage] = r; }
   if (res.ok) {
     P.right++; P.combo++; P.maxCombo = Math.max(P.maxCombo, P.combo); beep("ok");
     const praise = P.combo >= 5 ? `🔥 Chuỗi ${P.combo} câu đúng!` : pick(["Tuyệt vời!", "Chính xác!", "Giỏi lắm!", "Xuất sắc!", "Đúng rồi!"]);
     foot.className = "good";
-    fb.innerHTML = `<div class="fb-title">✔ ${praise}</div>${res.note ? `<div class="fb-text">${res.note}</div>` : ""}${ex.kind !== "match" && ex.kind !== "choice" || ex.tag === "Điền từ" ? `<div class="fb-text">${esc(ex.correctText || "")}</div>` : ""}`;
+    const showAns = ex.correctText && (ex.kind === "type" || ex.kind === "build" || ex.kind === "speak" || ex.tag === "Điền từ");
+    fb.innerHTML = `<div class="fb-title">✔ ${praise}</div>${res.note ? `<div class="fb-text">${res.note}</div>` : ""}${showAns ? `<div class="fb-text">${esc(ex.correctText)}${ex.item && ex.item.vi && ex.kind === "build" && ex.lang !== "vi" ? "" : ""}</div>` : ""}`;
   } else {
     P.combo = 0; beep("bad");
     foot.className = "bad";
-    fb.innerHTML = `<div class="fb-title">✘ ${skipped ? "Đã bỏ qua" : "Chưa đúng"}</div><div class="fb-text">Đáp án đúng: <b>${esc(ex.correctText)}</b></div>`;
-    if (P.mode === "lesson" && !ex.free) { S.hearts = Math.max(0, S.hearts - 1); if (S.hearts < MAX_HEARTS && S.hearts === MAX_HEARTS - 1) S.heartsAt = Date.now(); renderHeartsPill(); }
-    if (P.mode !== "test" && !P.retried.has(ex)) { P.retried.add(ex); P.queue.push(ex); P.total++; }
+    fb.innerHTML = `<div class="fb-title">✘ ${skipped ? "Đã bỏ qua" : "Chưa đúng"}</div><div class="fb-text">Đáp án đúng: <b>${esc(ex.correctText)}</b>${ex.explain ? `<br>💡 ${ex.explain}` : ""}</div>`;
+    if (P.mode !== "test" && P.mode !== "placement" && !P.retried.has(ex)) { P.retried.add(ex); P.queue.push(ex); P.total++; }
   }
+  renderPill();
   if (ex.sayAfter && res.ok) setTimeout(() => speak(ex.sayAfter), 150);
   save();
-  const cb = $("#checkBtn"); cb.disabled = false; cb.textContent = "Tiếp tục"; cb.focus();
+  cb.disabled = false; cb.textContent = "Tiếp tục"; cb.focus();
 }
 function nextExercise() {
-  const ex = P.queue.shift(); P.doneCount++;
-  if (P.mode === "lesson" && S.hearts <= 0) { P.queue.unshift(ex); return endSession(false, "Bạn đã hết tim! Hãy ôn tập để hồi tim, hoặc đợi 30 phút."); }
-  if (!P.queue.length) return endSession(true);
+  P.queue.shift(); P.doneCount++;
+  if (!P.queue.length) return endSession();
   renderExercise();
 }
-function endSession(completed, msg) {
+function endSession() {
   const secs = Math.round((Date.now() - P.t0) / 1000);
-  const acc = P.answered ? Math.round(P.right / P.answered * 100) : 0;
+  const acc = P.answered ? Math.round(P.right / P.answered * 100) : 100;
   const body = $("#lessonBody");
-  $("#lessonProgress").style.width = completed ? "100%" : $("#lessonProgress").style.width;
+  $("#lessonProgress").style.width = "100%";
   let xp = 0, title = "Hoàn thành bài học!", icon = "🏆", extra = "";
-  if (!completed) { title = "Ôi không…"; icon = "💔"; extra = msg || ""; }
-  else if (P.mode === "test") {
+  if (P.mode === "placement") {
+    const res = finishPlacement(P.stageScore);
+    xp = 20; title = `Trình độ ước tính: ${res.code}`; icon = "🧭"; extra = res.html;
+  } else if (P.mode === "test") {
     const passed = P.right >= P.passNeeded;
     if (passed) { xp = 30; P.onPass && P.onPass(); title = "Bạn đã vượt qua bài kiểm tra!"; icon = "🚀"; extra = `Đúng ${P.right}/${P.answered} — chặng mới đã mở khóa.`; }
     else { title = "Chưa đạt rồi"; icon = "📚"; extra = `Đúng ${P.right}/${P.answered}, cần ${P.passNeeded}. Học tiếp theo lộ trình nhé!`; }
   } else {
     xp = P.mode === "review" ? 5 + Math.min(10, P.right) : 10 + (acc === 100 ? 5 : 0) + (P.maxCombo >= 8 ? 3 : 0);
-    if (P.mode === "lesson") { S.done[P.lessonKey] = Math.max(S.done[P.lessonKey] || 0, acc); today().lessons++; }
-    if (P.mode === "review") { today().reviews++; if (S.hearts < MAX_HEARTS) { S.hearts++; extra = "❤️ +1 tim nhờ ôn tập!"; } title = "Ôn tập xong!"; icon = "🧠"; }
+    if (P.mode === "lesson") {
+      S.done[P.lessonKey] = Math.max(S.done[P.lessonKey] || 0, acc); today().lessons++;
+      if (P.lessonKey.endsWith("-4") && acc < 80) extra = "Bài kiểm tra dưới 80% — nên ôn lại chủ đề này vài ngày trước khi đi tiếp.";
+    }
+    if (P.mode === "review") { today().reviews++; title = "Ôn tập xong!"; icon = "🧠"; }
   }
+  S.studySecs = (S.studySecs || 0) + Math.min(secs, 3600);
   const goalBefore = (S.xpByDay[dayKey()] || 0) >= S.dailyGoal;
   if (xp) addXP(xp);
   const goalNow = (S.xpByDay[dayKey()] || 0) >= S.dailyGoal;
   if (!goalBefore && goalNow) extra += `<br>🎯 Bạn đã đạt mục tiêu ngày hôm nay! Chuỗi 🔥 ${S.streak} ngày.`;
-  save(); if (completed) beep("win");
+  const lv = levelInfo();
+  if (lv.idx > P.levelBefore && P.mode !== "placement") { icon = "🎓"; title = `Lên trình độ ${lv.code}!`; extra += `<br>Giờ bạn có thể: ${C.levels[lv.idx].can.join(" · ")}.`; }
+  save(); beep("win");
   $("#lessonFoot").className = ""; $("#feedback").innerHTML = "";
   $("#skipBtn").style.visibility = "hidden";
   body.innerHTML = `<div class="result"><div class="trophy">${icon}</div><h1>${title}</h1>
@@ -293,7 +328,7 @@ function endSession(completed, msg) {
       <div class="rstat" style="border-color:var(--gold)"><div class="rt" style="background:var(--gold)">Tổng XP</div><div class="rv" style="color:var(--gold)">⚡ ${xp}</div></div>
       <div class="rstat" style="border-color:var(--green)"><div class="rt" style="background:var(--green)">Chính xác</div><div class="rv" style="color:var(--green)">🎯 ${acc}%</div></div>
       <div class="rstat" style="border-color:var(--blue)"><div class="rt" style="background:var(--blue)">Thời gian</div><div class="rv" style="color:var(--blue)">⏱ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}</div></div>
-    </div><p class="muted" style="font-size:17px">${extra}</p></div>`;
+    </div><div class="muted" style="font-size:16px;line-height:1.6">${extra}</div></div>`;
   P.state = "end";
   const cb = $("#checkBtn"); cb.disabled = false; cb.textContent = "Tiếp tục"; cb.focus();
 }
@@ -369,6 +404,73 @@ const RENDER = {
       return { ok };
     };
   },
+  story(ex, body, api) {
+    const st = ex.story; let shown = 0, mistakes = 0, waitingQ = null;
+    const order = shuffle([0, 1, 2]);
+    body.innerHTML = `<div class="ex-tag">Truyện · đọc & nghe hiểu</div><div class="ex-title">📖 ${esc(st.title)}</div><div class="story" id="stBox"></div><div id="stCtl" style="text-align:center;margin-top:16px"></div>`;
+    const box = $("#stBox", body), ctl = $("#stCtl", body);
+    const showLine = () => {
+      const [who, en, vi] = st.lines[shown];
+      const el = document.createElement("div"); el.className = "st-line " + (Object.keys(st.cast).indexOf(who) % 2 ? "right" : "");
+      el.innerHTML = `<div class="st-who">${esc(st.cast[who] || who)}</div><div class="st-bubble"><button class="mini-speak" data-say="${esc(en)}">🔊</button><span>${esc(en)}</span><div class="st-vi">${esc(vi)}</div></div>`;
+      box.appendChild(el); wireSpeak(el); speak(en);
+      $(".st-bubble", el).onclick = e => { if (e.target.tagName !== "BUTTON") el.classList.toggle("show-vi"); };
+      el.scrollIntoView({ block: "end", behavior: "smooth" });
+      const q = (st.qs || []).find(q => q.after === shown);
+      shown++;
+      if (q) askQ(q); else next();
+    };
+    const askQ = q => {
+      const opts = q.opts.map((t, i) => ({ t, ok: i === q.a })), sh = shuffle(opts);
+      const el = document.createElement("div"); el.className = "st-q";
+      el.innerHTML = `<div class="st-qt">❓ ${esc(q.q)}</div><div class="options">${sh.map((o, i) => `<button class="opt" data-i="${i}"><span class="k">${i + 1}</span><span>${esc(o.t)}</span></button>`).join("")}</div>`;
+      box.appendChild(el); el.scrollIntoView({ block: "end", behavior: "smooth" });
+      ctl.innerHTML = "";
+      waitingQ = i => {
+        const b = $$(".opt", el)[i];
+        if (!b || b.disabled) return;
+        if (!el._hit) { el._hit = 1; skillHit("read", sh[i].ok); skillHit("listen", sh[i].ok); }
+        if (sh[i].ok) { b.classList.add("right"); $$(".opt", el).forEach(x => x.disabled = true); beep("ok"); waitingQ = null; setTimeout(next, 400); }
+        else { b.classList.add("wrong"); b.disabled = true; mistakes++; beep("bad"); }
+      };
+      $$(".opt", el).forEach((b, i) => b.onclick = () => waitingQ && waitingQ(i));
+    };
+    const next = () => {
+      if (shown < st.lines.length) { ctl.innerHTML = `<button class="btn blue" id="stNext">▶ Tiếp</button> <span class="muted" style="font-size:13px;margin-left:8px">Bấm vào câu để xem nghĩa</span>`; $("#stNext", ctl).onclick = showLine; }
+      else { ctl.innerHTML = `<div class="muted">Hết truyện! Bấm <b>Kiểm tra</b> để tiếp tục.</div>`; api.setReady(true); }
+    };
+    body._key = k => { if (waitingQ) waitingQ(+k - 1); };
+    body._enter = () => { const b = $("#stNext", body); if (b) { b.click(); return true; } return false; };
+    setTimeout(showLine, 200);
+    return () => ({ ok: true, note: mistakes ? `Trả lời câu hỏi: ${mistakes} lần nhầm. Hãy đọc lại các câu bạn chưa chắc.` : "Hiểu hết câu chuyện, tuyệt vời!" });
+  },
+  speak(ex, body, api) {
+    let rec = null, chunks = [], url = null, timer = null;
+    body.innerHTML = `<div class="ex-tag">${ex.tag}</div><div class="ex-title">${esc(ex.title)}</div>
+      <div class="speak-card"><div class="speak-en">${esc(ex.text)}</div><div class="muted">${esc(ex.vi)}</div></div>
+      ${listenRow(ex.text)}
+      <div style="text-align:center"><button class="btn red" id="recBtn">🎙️ Ghi âm giọng tôi</button> <button class="btn ghost" id="playMine" disabled>▶ Nghe lại giọng tôi</button>
+      <p class="muted" id="recMsg" style="margin-top:14px">Nghe mẫu 2–3 lần, rồi ghi âm và so sánh. Chú ý trọng âm và nối âm.</p>
+      <label class="self-check"><input type="checkbox" id="selfOk"> Tôi đã nói to theo và nghe khá giống mẫu</label></div>`;
+    wireSpeak(body); setTimeout(() => speak(ex.text), 250);
+    const recBtn = $("#recBtn", body), play = $("#playMine", body), msg = $("#recMsg", body), chk = $("#selfOk", body);
+    chk.onchange = () => api.setReady(chk.checked);
+    const stop = () => { if (rec && rec.state === "recording") rec.stop(); clearTimeout(timer); };
+    P.stopRec = stop;
+    recBtn.onclick = async () => {
+      if (rec && rec.state === "recording") return stop();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        rec = new MediaRecorder(stream); chunks = [];
+        rec.ondataavailable = e => chunks.push(e.data);
+        rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })); play.disabled = false; recBtn.textContent = "🎙️ Ghi âm lại"; msg.textContent = "So sánh giọng bạn với mẫu 🔊. Thấy ổn thì đánh dấu ô bên dưới."; new Audio(url).play(); };
+        rec.start(); recBtn.textContent = "⏹ Dừng"; msg.textContent = "Đang ghi âm… (tối đa 8 giây)";
+        timer = setTimeout(stop, 8000);
+      } catch (e) { msg.textContent = "Không mở được micro. Bạn vẫn có thể đọc to theo mẫu rồi đánh dấu ô bên dưới."; }
+    };
+    play.onclick = () => url && new Audio(url).play();
+    return () => { stop(); P.stopRec = null; return { ok: true, note: "Luyện nói đều đặn giúp cải thiện cả nghe lẫn phát âm." }; };
+  },
   match(ex, body, api) {
     const left = shuffle(ex.items), right = shuffle(ex.items);
     let selL = null, selR = null, matched = 0, mistakes = 0;
@@ -402,6 +504,7 @@ document.addEventListener("keydown", e => {
   if (!$("#modal").classList.contains("hidden") && e.key === "Escape") return closeModal();
   if (P && !$("#lesson").classList.contains("hidden")) {
     if (e.key === "Escape") return $("#lessonClose").click();
+    if (e.key === "Enter" && P.state === "answer" && $("#lessonBody")._enter && $("#lessonBody")._enter()) { e.preventDefault(); return; }
     if (e.key === "Enter" && !$("#checkBtn").disabled && document.activeElement?.tagName !== "TEXTAREA") { e.preventDefault(); $("#checkBtn").click(); return; }
     if (/^[1-9]$/.test(e.key) && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") { const b = $("#lessonBody"); b._key && b._key(e.key); }
   }
@@ -420,13 +523,6 @@ function showTip(uid) {
     <div style="margin-top:18px"><button class="btn primary wide" id="mClose">Đã hiểu</button></div>`);
   $("#mClose").onclick = closeModal;
 }
-function showNoHearts() {
-  const mins = Math.ceil((HEART_REGEN_MS - (Date.now() - S.heartsAt)) / 60000);
-  openModal(`<div style="text-align:center"><div style="font-size:80px">💔</div><h2>Bạn đã hết tim</h2><p class="muted">Tim hồi lại 1 mỗi 30 phút (tim tiếp theo sau ~${mins} phút).<br>Hoặc hoàn thành một phiên <b>Ôn tập</b> để nhận ngay +1 tim.</p>
-    <button class="btn blue wide" id="mRev">Ôn tập để hồi tim</button><div style="height:10px"></div><button class="btn ghost wide" id="mClose">Để sau</button></div>`);
-  $("#mClose").onclick = closeModal; $("#mRev").onclick = () => { closeModal(); startReview(); };
-}
-
 /* ---------- actions ---------- */
 function startLesson(idx) {
   const l = LESSONS[idx];
@@ -440,11 +536,69 @@ function startReview() {
 }
 function startSkipTest(st) {
   const uids = C.stages.slice(0, st).flatMap(s => s.units);
-  openModal(`<div style="text-align:center"><div style="font-size:70px">⏩</div><h2>Kiểm tra nhảy cóc</h2><p class="muted">15 câu từ ${uids.length} chủ đề trước. Đúng ít nhất 12 câu để mở <b>${esc(C.stages[st].title)}</b>. Không mất tim.</p>
+  openModal(`<div style="text-align:center"><div style="font-size:70px">⏩</div><h2>Kiểm tra nhảy cóc</h2><p class="muted">15 câu từ ${uids.length} chủ đề trước. Đúng ít nhất 12 câu để mở <b>${esc(C.stages[st].title)}</b>.</p>
     <button class="btn primary wide" id="mGo">Bắt đầu</button><div style="height:10px"></div><button class="btn ghost wide" id="mClose">Hủy</button></div>`);
   $("#mClose").onclick = closeModal;
   $("#mGo").onclick = () => { closeModal(); startSession({ mode: "test", passNeeded: 12, exercises: mixedExercises(uids, 15),
     onPass: () => { S.skipStage = Math.max(S.skipStage, st); uids.forEach(u => [...unitWords(u), ...unitSents(u)].forEach(it => { if (!S.srs[it.id]) S.srs[it.id] = { box: 2, due: Date.now() + 2 * DAY, seen: 1, wrong: 0 }; })); } }); };
+}
+
+/* ---------- trình độ (CEFR) ---------- */
+function stageDone(si) { return si < S.skipStage || C.stages[si].units.every(u => S.done[`${u}-${LESSON_KINDS.length - 1}`] !== undefined); }
+function levelInfo() {
+  let idx = 0; while (idx < C.stages.length && stageDone(idx)) idx++;
+  let pct = 100;
+  if (idx < C.stages.length) { const ls = LESSONS.filter(l => stageOfUnit(l.uid) === idx); pct = Math.round(ls.filter(l => S.done[l.key] !== undefined).length / ls.length * 100); }
+  return { idx, code: C.levels[idx].code, name: C.levels[idx].name, pct, next: C.levels[idx + 1] };
+}
+function startPlacement() {
+  openModal(`<div style="text-align:center"><div style="font-size:70px">🧭</div><h2>Kiểm tra trình độ</h2><p class="muted">${C.stages.length * 5} câu, từ dễ đến khó (${C.stages.map((_, i) => C.levels[i + 1].code).join(" → ")}). Cứ làm hết sức, câu không biết thì bấm <b>Bỏ qua</b>.<br>Kết quả sẽ mở khóa các chặng bạn đã vững.</p>
+    <button class="btn primary wide" id="mGo">Bắt đầu</button><div style="height:10px"></div><button class="btn ghost wide" id="mClose">Hủy</button></div>`);
+  $("#mClose").onclick = closeModal;
+  $("#mGo").onclick = () => {
+    closeModal();
+    const ex = [];
+    C.stages.forEach((st, si) => { mixedExercises(st.units, 7).filter(e => e.kind !== "match").slice(0, 5).forEach(e => { e.stage = si; ex.push(e); }); });
+    startSession({ mode: "placement", exercises: ex });
+  };
+}
+function finishPlacement(score) {
+  let passed = 0;
+  while (passed < C.stages.length && (score[passed] || [0])[0] >= 4) passed++;
+  const lv = C.levels[passed];
+  S.placement = { date: dayKey(), level: lv.code, score };
+  if (passed > S.skipStage) {
+    S.skipStage = passed;
+    C.stages.slice(0, passed).flatMap(s => s.units).forEach(u => [...unitWords(u), ...unitSents(u)].forEach(it => { if (!S.srs[it.id]) S.srs[it.id] = { box: 2, due: Date.now() + 2 * DAY, seen: 1, wrong: 0 }; }));
+  }
+  save();
+  const rows = C.stages.map((st, i) => { const [r, n] = score[i] || [0, 0]; return `<div class="lv-row"><span>${C.levels[i + 1].code}</span><div class="goal-bar" style="flex:1"><div style="width:${n ? r / n * 100 : 0}%;background:${r >= 4 ? "var(--green)" : "var(--orange)"}"></div></div><b>${r}/${n}</b></div>`; }).join("");
+  return { code: lv.code, html: `<div style="max-width:420px;margin:0 auto 10px;text-align:left">${rows}</div>${passed ? `Đã mở khóa đến <b>${esc(C.stages[Math.min(passed, C.stages.length - 1)].title)}</b>. Các từ của chặng trước được đưa vào ôn tập.` : "Hãy bắt đầu từ chặng 1 — nền móng vững sẽ giúp tiến nhanh về sau."}` };
+}
+function renderLevel(v) {
+  const lv = levelInfo(), words = learnedIds().filter(id => id.startsWith("w:")).length, strong = Object.entries(S.srs).filter(([id, r]) => r.box >= 4).length;
+  const sk = Object.entries(SKILLS).map(([k, [name, ic]]) => { const r = S.skills[k]; const pct = r ? Math.round(r.ema * 100) : 0; const enough = r && r.n >= 5;
+    if (k === "speak") { const n = r ? r.n : 0, p2 = Math.min(100, n * 2); return `<div class="skill"><div class="skill-h"><span>${ic} ${name}</span><b>${n} lần</b></div><div class="goal-bar"><div style="width:${p2}%;background:var(--blue)"></div></div><div class="muted" style="font-size:12px">${n >= 50 ? "Luyện đều — tiếp tục duy trì" : "Số lần luyện shadowing (mục tiêu 50+)"}</div></div>`; }
+    return `<div class="skill"><div class="skill-h"><span>${ic} ${name}</span><b>${enough ? pct + "%" : "—"}</b></div><div class="goal-bar"><div style="width:${enough ? pct : 0}%;background:${pct >= 80 ? "var(--green)" : pct >= 60 ? "var(--gold)" : "var(--orange)"}"></div></div><div class="muted" style="font-size:12px">${enough ? (pct >= 80 ? "Vững" : pct >= 60 ? "Khá — cần luyện thêm" : "Điểm yếu — ưu tiên luyện") : `Chưa đủ dữ liệu (${r ? r.n : 0}/5 câu)`}</div></div>`; }).join("");
+  const weakest = Object.entries(S.skills).filter(([k, r]) => r.n >= 5 && k !== "speak").sort((a, b) => a[1].ema - b[1].ema)[0];
+  const tipFor = { vocab: "Chơi Ghép cặp tốc độ và Mưa từ vựng mỗi ngày.", grammar: "Đọc lại mẹo 📘 Ngữ pháp của chủ đề rồi làm lại bài Mẫu câu.", listen: "Dùng nút 🐢 nghe chậm, chép chính tả, rồi nghe lại tốc độ thường.", read: "Đọc lại các 📖 Truyện, che nghĩa tiếng Việt và tự dịch.", write: "Ở bài gõ từ, tự đọc to khi gõ; chơi Ong đánh vần.", speak: "Làm bài shadowing: ghi âm và so sánh với mẫu mỗi ngày." };
+  v.innerHTML = `<h1 class="page">Trình độ của tôi</h1><p class="sub">Ước tính theo khung CEFR dựa trên các chặng đã hoàn thành và kết quả luyện tập.</p>
+    <div class="lv-hero"><div class="lv-badge">${lv.code}</div><div style="flex:1"><h2 style="margin:0">${esc(lv.name)}</h2>
+      ${lv.next ? `<div class="muted" style="margin:6px 0">Tiến độ lên <b>${lv.next.code}</b>: ${lv.pct}% chặng "${esc(C.stages[lv.idx].title)}"</div><div class="goal-bar big"><div style="width:${lv.pct}%"></div></div>` : `<div class="muted" style="margin-top:6px">🎉 Bạn đã hoàn thành toàn bộ lộ trình trong app!</div>`}
+      <div class="lv-scale">${C.levels.map((l, i) => `<span class="${i < lv.idx ? "past" : i === lv.idx ? "now" : ""}">${l.code}</span>`).join("")}</div></div>
+      <button class="btn blue" id="goPlace">🧭 Kiểm tra trình độ</button></div>
+    ${S.placement ? `<p class="muted">Lần kiểm tra gần nhất: ${S.placement.date} → <b>${esc(S.placement.level)}</b></p>` : `<p class="muted">Bạn đã biết chút tiếng Anh? Làm bài kiểm tra trình độ (~8 phút) để bỏ qua phần đã vững.</p>`}
+    <div class="stats-grid">
+      <div class="stat-box"><span style="font-size:30px">📚</span><div><div class="sv">${words}</div><div class="sl">Từ đã học (${UNIT_IDS.length * 10} trong app)</div></div></div>
+      <div class="stat-box"><span style="font-size:30px">💪</span><div><div class="sv">${strong}</div><div class="sl">Mục nhớ chắc</div></div></div>
+      <div class="stat-box"><span style="font-size:30px">⏱️</span><div><div class="sv">${Math.round((S.studySecs || 0) / 60)}</div><div class="sl">Phút đã học</div></div></div>
+      <div class="stat-box"><span style="font-size:30px">📗</span><div><div class="sv">${Object.keys(S.done).length}/${LESSONS.length}</div><div class="sl">Bài đã xong</div></div></div></div>
+    <div class="card" style="margin-bottom:20px"><h3>📊 6 kỹ năng (phong độ gần đây)</h3><div class="skills">${sk}</div>
+      ${weakest ? `<p style="margin:14px 0 0">👉 Kỹ năng cần ưu tiên: <b>${SKILLS[weakest[0]][1]} ${SKILLS[weakest[0]][0]}</b> — ${tipFor[weakest[0]]}</p>` : ""}</div>
+    <div class="card"><h3>✅ Bạn có thể làm gì bằng tiếng Anh?</h3>
+      ${C.levels.slice(1).map((l, i) => `<div class="cando ${i + 1 <= lv.idx ? "ok" : i + 1 === lv.idx + 1 ? "cur" : ""}"><div class="cando-h">${i + 1 <= lv.idx ? "✓" : i + 1 === lv.idx + 1 ? "▶" : "🔒"} <b>${l.code}</b> · ${esc(l.name)} <span class="muted" style="font-size:12px">· cần khoảng ${l.vocab}+ từ</span></div><ul>${l.can.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>`).join("")}
+      <p class="muted" style="font-size:13px;margin-bottom:0">Lưu ý: đây là ước tính để định hướng. Chứng chỉ chính thức (Cambridge, IELTS, TOEIC…) đánh giá đầy đủ hơn, đặc biệt kỹ năng nói và viết.</p></div>`;
+  $("#goPlace").onclick = startPlacement;
 }
 
 /* ---------- views ---------- */
@@ -452,10 +606,9 @@ let VIEW = "learn";
 $$(".nav-btn").forEach(b => b.onclick = () => { VIEW = b.dataset.view; $$(".nav-btn").forEach(x => x.classList.toggle("active", x === b)); renderAll(); });
 
 function renderTop() {
-  regenHearts();
-  const tx = S.xpByDay[dayKey()] || 0;
-  const mins = S.hearts < MAX_HEARTS ? Math.ceil((HEART_REGEN_MS - (Date.now() - S.heartsAt)) / 60000) : 0;
-  $("#topbar").innerHTML = `<div class="stat goal" title="XP hôm nay / mục tiêu">🎯 ${tx}/${S.dailyGoal}</div><div class="stat fire" title="Chuỗi ngày học">🔥 ${S.streak}</div><div class="stat gem" title="Tổng XP">⚡ ${S.xp}</div><div class="stat heart" title="${mins ? `Tim tiếp theo sau ${mins} phút` : "Tim đầy"}">❤️ ${S.hearts}</div>`;
+  const tx = S.xpByDay[dayKey()] || 0, lv = levelInfo();
+  $("#topbar").innerHTML = `<div class="stat goal" title="XP hôm nay / mục tiêu">🎯 ${tx}/${S.dailyGoal}</div><div class="stat fire" title="Chuỗi ngày học">🔥 ${S.streak}</div><div class="stat gem" title="Tổng XP">⚡ ${S.xp}</div><button class="stat lvl" id="topLvl" title="Trình độ hiện tại — bấm để xem chi tiết">🎓 ${lv.code} · ${lv.pct}%</button>`;
+  $("#topLvl").onclick = () => $('[data-view="level"]').click();
 }
 function renderRight() {
   const rb = $("#rightbar");
@@ -467,26 +620,29 @@ function renderRight() {
     [d.games >= 1, "Chơi 1 trò chơi từ vựng"],
     [tx >= S.dailyGoal, `Đạt ${S.dailyGoal} XP`]
   ];
-  rb.innerHTML = `<div class="card"><h3>🎯 Mục tiêu hôm nay</h3><div class="goal-bar"><div style="width:${Math.min(100, tx / S.dailyGoal * 100)}%"></div></div><div class="muted">${tx} / ${S.dailyGoal} XP</div></div>
+  const lv = levelInfo();
+  rb.innerHTML = `<div class="card lv-mini" id="rbLvl"><h3>🎓 Trình độ ${lv.code} <span class="muted" style="font-size:13px;font-weight:600">· ${esc(lv.name)}</span></h3>${lv.next ? `<div class="goal-bar"><div style="width:${lv.pct}%;background:var(--purple)"></div></div><div class="muted">${lv.pct}% tới ${lv.next.code}</div>` : `<div class="muted">Đã hoàn thành lộ trình 🎉</div>`}</div>
+    <div class="card"><h3>🎯 Mục tiêu hôm nay</h3><div class="goal-bar"><div style="width:${Math.min(100, tx / S.dailyGoal * 100)}%"></div></div><div class="muted">${tx} / ${S.dailyGoal} XP</div></div>
     <div class="card"><h3>📋 Kế hoạch hôm nay</h3>${tasks.map(([ok, t]) => `<div class="task ${ok ? "ok" : ""}"><span class="chk">${ok ? "✓" : ""}</span><span class="t">${t}</span></div>`).join("")}
     <p class="muted" style="font-size:13px;margin:10px 0 0">Thứ tự hiệu quả nhất: ôn trước → học mới → chơi để củng cố.</p></div>
     <div class="card"><h3>🔥 Chuỗi ${S.streak} ngày</h3><div class="muted">Kỷ lục: ${S.bestStreak} ngày. Học mỗi ngày dù chỉ 5 phút để giữ chuỗi!</div></div>
     ${nl ? `<button class="btn primary wide" id="rbGo">${due >= 8 ? "Ôn tập ngay" : "Học bài tiếp theo"}</button>` : ""}`;
+  $("#rbLvl").onclick = () => $('[data-view="level"]').click();
   const g = $("#rbGo"); if (g) g.onclick = () => due >= 8 ? startReview() : startLesson(lessonIndex(nl.key));
 }
 function renderLearn(v) {
   const nl = nextLesson();
-  let html = `<h1 class="page">Lộ trình tiếng Anh</h1><p class="sub">3 chặng · 12 chủ đề · 48 bài. Mỗi chủ đề ≈ 1 tuần.</p>`;
+  let html = `<h1 class="page">Lộ trình tiếng Anh</h1><p class="sub">${C.stages.length} chặng · ${UNIT_IDS.length} chủ đề · ${LESSONS.length} bài · Pre-A1 → B1. Mỗi chủ đề ≈ 1 tuần.</p>`;
   C.stages.forEach((st, si) => {
     const firstIdx = LESSONS.findIndex(l => stageOfUnit(l.uid) === si);
     const locked = !isUnlocked(firstIdx);
     html += `<div class="stage"><div class="stage-head"><div><h2>${esc(st.title)}</h2><p>${esc(st.desc)}</p></div>${locked && si > 0 ? `<button class="btn blue" data-skip="${si}">⏩ Nhảy cóc</button>` : ""}</div>`;
     st.units.forEach(uid => {
       const u = C.units[uid], doneN = LESSON_KINDS.filter((_, i) => S.done[`${uid}-${i}`] !== undefined).length;
-      html += `<div class="unit"><div class="unit-banner" style="background:${u.color}"><div><h3>${u.icon} ${esc(u.title)}</h3><div class="uvi">${esc(u.vi)} · ${doneN}/4 bài</div></div><button data-tip="${uid}">📘 Ngữ pháp</button></div><div class="nodes">`;
+      html += `<div class="unit"><div class="unit-banner" style="background:${u.color}"><div><h3>${u.icon} ${esc(u.title)}</h3><div class="uvi">${esc(u.vi)} · ${doneN}/${LESSON_KINDS.length} bài</div></div><button data-tip="${uid}">📘 Ngữ pháp</button></div><div class="nodes">`;
       LESSON_KINDS.forEach((k, i) => {
         const idx = lessonIndex(`${uid}-${i}`), done = S.done[`${uid}-${i}`] !== undefined, un = isUnlocked(idx), cur = nl && nl.key === `${uid}-${i}`;
-        const off = [0, 50, -50, 0][i];
+        const off = [0, 50, -50, 40, 0][i];
         html += `<div class="node-wrap" style="transform:translateX(${off}px)">${cur ? `<div class="start-tip">BẮT ĐẦU</div>` : ""}<button class="node ${done ? "done" : ""} ${cur ? "current" : ""}" style="background:${u.color}" data-lesson="${idx}" ${un ? "" : "disabled"} title="${k.name}">${un ? k.icon : "🔒"}</button><div class="node-label">${k.name}${done ? ` · ${S.done[`${uid}-${i}`]}%` : ""}</div></div>`;
       });
       html += `</div></div>`;
@@ -506,7 +662,7 @@ function renderReview(v) {
     <div class="stats-grid"><div class="stat-box"><span style="font-size:30px">⏰</span><div><div class="sv">${due}</div><div class="sl">Đến hạn ôn</div></div></div>
     <div class="stat-box"><span style="font-size:30px">📚</span><div><div class="sv">${total}</div><div class="sl">Đã học</div></div></div>
     <div class="stat-box"><span style="font-size:30px">💪</span><div><div class="sv">${boxes[3] + boxes[4]}</div><div class="sl">Đã nhớ chắc</div></div></div>
-    <div class="stat-box"><span style="font-size:30px">❤️</span><div><div class="sv">+1</div><div class="sl">Tim mỗi phiên</div></div></div></div>
+    <div class="stat-box"><span style="font-size:30px">🎯</span><div><div class="sv">${Math.round(((S.skills.vocab || {}).ema || 0) * 100)}%</div><div class="sl">Phong độ từ vựng</div></div></div></div>
     <div class="card" style="margin-bottom:20px"><h3>Độ nhớ theo hộp</h3><div class="chart">${boxes.map((n, i) => `<div class="bar"><span>${n}</span><div style="height:${total ? n / total * 100 : 0}%;background:${["#ff4b4b", "#ff9600", "#ffc800", "#58cc02", "#1cb0f6"][i]}"></div>Hộp ${i + 1}</div>`).join("")}</div></div>
     <button class="btn primary" id="goRev" ${total ? "" : "disabled"}>${due ? `Ôn ${Math.min(12, due)} mục đến hạn` : "Luyện thêm các từ yếu"}</button>`;
   $("#goRev").onclick = startReview;
@@ -523,18 +679,28 @@ function renderWords(v) {
 }
 function renderRoadmap(v) {
   let wk = 0;
-  v.innerHTML = `<h1 class="page">Lộ trình 12 tuần · A1 → A2</h1><p class="sub">Thiết kế dựa trên khung CEFR, lặp lại ngắt quãng và luyện tập xen kẽ (đọc – nghe – viết – sắp câu).</p>
-    <div class="card" style="margin-bottom:22px"><h3>🗓️ Một ngày học hiệu quả (15–20 phút)</h3><ol class="steps">
-      <li><b>Ôn tập trước (5 phút)</b> — làm hết các mục đến hạn. Ôn đúng lúc sắp quên giúp nhớ lâu gấp nhiều lần học dồn.</li>
-      <li><b>Học 1 bài mới (7–10 phút)</b> — đọc mẹo ngữ pháp 📘 trước khi vào bài "Mẫu câu".</li>
-      <li><b>Chơi 1 trò chơi (3–5 phút)</b> — củng cố phản xạ: nghe – hiểu – gõ thật nhanh.</li>
-      <li><b>Nói to theo máy</b> — mỗi khi nghe 🔊, lặp lại thành tiếng. Đây là bước luyện phát âm quan trọng nhất.</li></ol></div>
-    <div class="card" style="margin-bottom:22px"><h3>📐 Cấu trúc mỗi chủ đề (≈ 1 tuần)</h3>
-      <p>⭐ <b>Từ vựng 1</b> & 📘 <b>Từ vựng 2</b>: 10 từ, nhận diện → nghe → tự viết.<br>💬 <b>Mẫu câu</b>: sắp xếp câu, điền từ, nghe chép chính tả.<br>🏆 <b>Kiểm tra</b>: trộn toàn bộ kỹ năng của chủ đề.</p>
-      <p class="muted">Gợi ý nhịp: Ngày 1–2 Từ vựng · Ngày 3–4 Mẫu câu · Ngày 5 Kiểm tra · Ngày 6–7 chỉ ôn tập + trò chơi. Đạt ≥ 80% bài Kiểm tra mới nên sang chủ đề tiếp.</p></div>
+  const K = LESSON_KINDS.length;
+  v.innerHTML = `<h1 class="page">Lộ trình ${UNIT_IDS.length} tuần · Pre-A1 → B1</h1><p class="sub">Bám khung CEFR của Hội đồng châu Âu, kết hợp các phương pháp đã được nghiên cứu chứng minh hiệu quả.</p>
+    <div class="card" style="margin-bottom:22px"><h3>🔬 Vì sao học theo cách này?</h3>
+      <div class="method"><b>Lặp lại ngắt quãng + tự nhớ lại</b> — ôn đúng lúc sắp quên và phải <i>tự nhớ ra</i> đáp án (không chỉ đọc lại) giúp nhớ lâu hơn nhiều so với học dồn. App tự xếp lịch ôn 1 → 2 → 4 → 8 → 16 ngày.</div>
+      <div class="method"><b>Khó dần theo độ nhớ</b> — từ mới chỉ cần nhận diện; khi đã nhớ chắc, app chuyển sang tự gõ, nghe chép, nói. Đủ lần lặp trước rồi mới giãn cách.</div>
+      <div class="method"><b>Theo khung CEFR</b> — mỗi chặng ứng với một mốc trình độ và các việc "tôi có thể làm" cụ thể (xem mục 🎓 Trình độ).</div>
+      <div class="method"><b>Truyện hội thoại</b> — đọc và nghe trong ngữ cảnh, có câu hỏi kiểm tra hiểu ngay giữa truyện.</div>
+      <div class="method"><b>Shadowing (nói đuổi)</b> — nghe mẫu rồi nói to theo, ghi âm để tự so sánh; cải thiện cả nghe lẫn phát âm. Người mới nên bắt đầu bằng nghe kỹ, rồi mới nói theo.</div>
+      <div class="method"><b>Cân bằng 6 kỹ năng</b> — từ vựng, ngữ pháp, nghe, đọc, viết, nói được đo riêng để biết mình yếu ở đâu.</div></div>
+    <div class="card" style="margin-bottom:22px"><h3>🗓️ Một ngày học hiệu quả (15–25 phút)</h3><ol class="steps">
+      <li><b>Ôn tập trước (5 phút)</b> — làm hết các mục đến hạn.</li>
+      <li><b>Học 1 bài mới (7–10 phút)</b> — đọc mẹo ngữ pháp 📘 trước bài "Mẫu câu".</li>
+      <li><b>Chơi 1 trò chơi (3–5 phút)</b> — củng cố phản xạ nghe – hiểu – gõ.</li>
+      <li><b>Nói to theo mọi câu 🔊</b> — dù không có bài nói, hãy lặp lại thành tiếng.</li>
+      <li><b>Ngoài app</b> — nghe 5 phút podcast/video tiếng Anh chậm (VD: BBC Learning English, VOA Learning English) để tiếp xúc ngôn ngữ thật.</li></ol></div>
+    <div class="card" style="margin-bottom:22px"><h3>📐 Cấu trúc mỗi chủ đề (≈ 1 tuần, ${K} bài)</h3>
+      <p>⭐ <b>Từ vựng 1</b> & 📘 <b>Từ vựng 2</b>: 10 từ, nhận diện → nghe → tự viết.<br>💬 <b>Mẫu câu</b>: sắp xếp câu, điền từ, nghe chép, nói theo.<br>📖 <b>Truyện</b>: hội thoại ngắn có câu hỏi hiểu + shadowing.<br>🏆 <b>Kiểm tra</b>: trộn toàn bộ kỹ năng của chủ đề.</p>
+      <p class="muted">Gợi ý nhịp: Ngày 1–2 Từ vựng · Ngày 3 Mẫu câu · Ngày 4 Truyện · Ngày 5 Kiểm tra · Ngày 6–7 ôn tập + trò chơi. Đạt ≥ 80% bài Kiểm tra mới nên sang chủ đề tiếp.</p></div>
     ${C.stages.map((st, si) => `<h2 style="margin-top:26px">${esc(st.title)}</h2>${st.units.map(uid => { wk++; const u = C.units[uid]; const d = LESSON_KINDS.filter((_, i) => S.done[`${uid}-${i}`] !== undefined).length;
-      return `<div class="roadmap-week"><div class="wk">Tuần ${wk}</div><div class="ic">${u.icon}</div><div style="flex:1"><b>${esc(u.title)} — ${esc(u.vi)}</b>${d === 4 ? '<span class="badge">✓ Hoàn thành</span>' : d ? `<span class="badge">${d}/4</span>` : ""}<div class="muted" style="margin-top:4px;line-height:1.6">${u.tip}</div></div></div>`; }).join("")}
-      ${si < 2 ? `<div class="muted" style="padding:10px 0">🏁 Mốc chặng: hoàn thành cả 4 bài Kiểm tra với ≥ 80% trước khi sang chặng mới.</div>` : `<div class="muted" style="padding:10px 0">🎓 Hoàn thành chặng 3 ≈ trình độ A2: giao tiếp các tình huống quen thuộc, kể chuyện quá khứ và nói về kế hoạch.</div>`}`).join("")}`;
+      return `<div class="roadmap-week"><div class="wk">Tuần ${wk}</div><div class="ic">${u.icon}</div><div style="flex:1"><b>${esc(u.title)} — ${esc(u.vi)}</b>${d === K ? '<span class="badge">✓ Hoàn thành</span>' : d ? `<span class="badge">${d}/${K}</span>` : ""}<div class="muted" style="margin-top:4px;line-height:1.6">${u.tip}</div></div></div>`; }).join("")}
+      <div class="muted" style="padding:10px 0">🎓 Hoàn thành chặng này ≈ <b>${C.levels[si + 1].code}</b>: ${C.levels[si + 1].can.join(" · ")}.</div>`).join("")}
+    <div class="card" style="margin-top:20px"><h3>🧭 Sau B1 thì sao?</h3><p class="muted" style="line-height:1.6">Theo các ước tính phổ biến, B1 cần khoảng 2.000 từ trở lên — nhiều hơn số từ cốt lõi trong app. Khi xong lộ trình, hãy duy trì ôn tập hằng ngày, đọc/nghe tài liệu thật (tin tức dễ, truyện ngắn, video có phụ đề) và luyện nói với người thật để tiến lên B2.</p></div>`;
 }
 function renderProfile(v) {
   const days = [...Array(7)].map((_, i) => { const t = Date.now() - (6 - i) * DAY; return { k: dayKey(t), lbl: ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(t).getDay()] }; });
@@ -572,7 +738,7 @@ const GAMES = [
   { id: "tf", icon: "✅", name: "Đúng hay Sai?", desc: "45 giây phản xạ: từ và nghĩa có khớp không? Phím ← Sai, → Đúng.", run: gameTF }
 ];
 function renderGames(v) {
-  v.innerHTML = `<h1 class="page">Trò chơi từ vựng</h1><p class="sub">Dùng các từ bạn đã học (${learnedWords().length} từ). Không tốn tim, nhận XP theo điểm.</p>
+  v.innerHTML = `<h1 class="page">Trò chơi từ vựng</h1><p class="sub">Dùng các từ bạn đã học (${learnedWords().length} từ). Nhận XP theo điểm.</p>
     <div class="games-grid">${GAMES.map(g => `<button class="game-card" data-g="${g.id}"><div class="gi">${g.icon}</div><h3>${g.name}</h3><p>${g.desc}</p><div class="best">${S.games[g.id] ? `🏅 Kỷ lục: ${S.games[g.id]}` : "Chưa chơi"}</div></button>`).join("")}</div>`;
   $$("[data-g]", v).forEach(b => b.onclick = () => GAMES.find(g => g.id === b.dataset.g).run());
 }
@@ -633,7 +799,7 @@ function gameRain() {
   let score = 0, lives = 3, speed = 0.35, spawnEvery = 2600, last = 0, words = [], raf;
   const pool = learnedWords();
   G = { id: "rain" };
-  const info = () => $("#gInfo").textContent = "❤️".repeat(lives);
+  const info = () => $("#gInfo").textContent = "🛡️".repeat(lives);
   info();
   const inp = $("#rainIn"); inp.focus();
   const spawn = () => {
@@ -778,10 +944,10 @@ if (D) {
 function renderAll() {
   renderTop();
   const v = $("#view");
-  ({ learn: renderLearn, review: renderReview, games: renderGames, words: renderWords, roadmap: renderRoadmap, profile: renderProfile })[VIEW](v);
+  ({ level: renderLevel, learn: renderLearn, review: renderReview, games: renderGames, words: renderWords, roadmap: renderRoadmap, profile: renderProfile })[VIEW](v);
   renderRight();
 }
-checkStreakBroken(); regenHearts(); renderAll();
-setInterval(() => { if (!P && !G) { regenHearts(); renderTop(); } }, 60000);
+checkStreakBroken(); renderAll();
+setInterval(() => { if (!P && !G) renderTop(); }, 60000);
 window.__EQ = { S, LESSONS, startLesson, startReview, cur: () => P && P.queue[0] };
 })();

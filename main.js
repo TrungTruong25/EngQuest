@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, shell, session } = require("electron");
 const path = require("path");
 let win, autoUpdater = null;
 try { autoUpdater = require("electron-updater").autoUpdater; } catch { }
@@ -9,8 +9,18 @@ app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(
 
 function send(state, extra = {}) { if (win && !win.isDestroyed()) win.webContents.send("update:status", { state, ...extra }); }
 
+const FEED = { provider: "github", owner: "TrungTruong25", repo: "EngQuest" };
+function friendly(e) {
+  const m = String(e && e.message || e);
+  if (/404|Cannot find latest|No published versions|HttpError: 4/i.test(m)) return "Chưa có bản phát hành nào trên GitHub (hoặc thiếu file latest.yml).";
+  if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|net::|getaddrinfo|EAI_AGAIN/i.test(m)) return "Không có kết nối mạng. Hãy thử lại sau.";
+  if (/sha512|checksum/i.test(m)) return "File tải về bị lỗi, hãy thử lại.";
+  return m.split("\n")[0].slice(0, 160);
+}
 function setupUpdater() {
   if (!autoUpdater) return;
+  // Khai báo nguồn cập nhật trực tiếp → không phụ thuộc file resources/app-update.yml
+  try { autoUpdater.setFeedURL(FEED); } catch (e) { }
   autoUpdater.autoDownload = false;          // hỏi người dùng trước khi tải
   autoUpdater.autoInstallOnAppQuit = true;   // tải xong mà chưa bấm cài → tự cài khi thoát app
   autoUpdater.on("checking-for-update", () => send("checking"));
@@ -18,15 +28,15 @@ function setupUpdater() {
   autoUpdater.on("update-not-available", () => send("none"));
   autoUpdater.on("download-progress", p => send("progress", { percent: Math.round(p.percent), speed: Math.round(p.bytesPerSecond / 1024) }));
   autoUpdater.on("update-downloaded", i => send("downloaded", { version: i.version }));
-  autoUpdater.on("error", e => send("error", { message: String(e && e.message || e).split("\n")[0].slice(0, 200) }));
+  autoUpdater.on("error", e => send("error", { message: friendly(e) }));
 }
 
 ipcMain.handle("app:version", () => app.getVersion());
 ipcMain.handle("update:check", async () => {
   if (!autoUpdater || !app.isPackaged) { send("error", { message: "Chỉ kiểm tra được cập nhật ở bản đã cài đặt." }); return; }
-  try { await autoUpdater.checkForUpdates(); } catch (e) { send("error", { message: String(e.message || e).split("\n")[0] }); }
+  try { await autoUpdater.checkForUpdates(); } catch (e) { send("error", { message: friendly(e) }); }
 });
-ipcMain.handle("update:download", async () => { try { await autoUpdater.downloadUpdate(); } catch (e) { send("error", { message: String(e.message || e).split("\n")[0] }); } });
+ipcMain.handle("update:download", async () => { try { await autoUpdater.downloadUpdate(); } catch (e) { send("error", { message: friendly(e) }); } });
 ipcMain.handle("update:install", () => { setImmediate(() => autoUpdater.quitAndInstall(false, true)); });
 ipcMain.handle("open:releases", () => shell.openExternal("https://github.com/TrungTruong25/EngQuest/releases"));
 
@@ -44,5 +54,10 @@ function createWindow() {
     if (autoUpdater && app.isPackaged) setTimeout(() => autoUpdater.checkForUpdates().catch(() => { }), 5000);
   });
 }
-app.whenReady().then(() => { setupUpdater(); createWindow(); });
+app.whenReady().then(() => {
+  // Cho phép micro cho bài luyện nói (shadowing)
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === "media"));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === "media");
+  setupUpdater(); createWindow();
+});
 app.on("window-all-closed", () => app.quit());
